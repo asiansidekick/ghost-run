@@ -621,3 +621,45 @@ body[data-view=home] .topbar-link, body[data-view=plan] .topbar-link, body[data-
 .tag-input:focus { outline: none; border-bottom-color: var(--accent); }
 .cmp-name em { display: block; font-size: 0.75rem; }
 .cmp-list .cmp-pos[style] { color: #04070c; }
+
+/* plan a route: a ＋ in the middle of the map and a button to drop a point there; the hint wraps */
+.plan-map-wrap .map-chip { white-space: normal; width: max-content; max-width: calc(100% - 24px); line-height: 1.35; padding: 6px 10px; }
+.plan-cross { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; z-index: 450; pointer-events: none; }
+.plan-cross::before, .plan-cross::after { content: ""; position: absolute; background: var(--accent); box-shadow: 0 0 6px var(--accent), 0 0 0 1px rgba(0, 0, 0, 0.6); }
+.plan-cross::before { left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; }
+.plan-cross::after { top: 50%; left: 0; right: 0; height: 2px; margin-top: -1px; }
+.plan-add { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); z-index: 700; min-height: 46px; padding: 8px 18px; white-space: nowrap;
+  background: var(--accent); color: var(--on-accent); font: 700 0.95rem var(--font); letter-spacing: 0.04em; text-transform: uppercase; border-radius: 2px;
+  box-shadow: 0 0 18px rgba(0, 240, 255, 0.55), 0 2px 8px rgba(0, 0, 0, 0.6);
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px); }
+.plan-add.flash { animation: addflash 0.5s ease-in-out 3; }
+@keyframes addflash { 50% { background: #fff; box-shadow: 0 0 30px rgba(0, 240, 255, 0.95); } }
+.plan-tilt { bottom: 74px; }
+.plan-sum { font-family: var(--mono); font-size: 0.9rem; }
+.stop-item.add-row .stop-tag.add { border-style: dashed; color: var(--accent); }
+.stop-item.add-row .stop-name { color: var(--accent); }
+
+/* phone on its side: the map screens go full screen (no header or tab bar) */
+@media (orientation: landscape) and (max-height: 540px) {
+  .topbar { display: none; }
+  body[data-view] .tabbar { display: none; }
+  body[data-view=home] .view, body[data-view=plan] .view, body[data-view=settings] .view { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  /* replays: the map fills the screen and the play bar floats over it */
+  .map-box, .race-wrap { position: fixed; top: 0; bottom: 0; left: env(safe-area-inset-left, 0px); right: env(safe-area-inset-right, 0px); z-index: 1200; margin: 0; background: var(--bg); }
+  .map-box .map, .race-wrap .race-map { height: 100%; min-height: 0; border-radius: 0; border: 0; box-shadow: none; }
+  .map-box + .replay, .race-wrap + .replay { position: fixed; z-index: 1300; margin: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px);
+    left: calc(env(safe-area-inset-left, 0px) + 96px); right: calc(env(safe-area-inset-right, 0px) + 96px);
+    padding: 2px 8px; background: rgba(4, 8, 14, 0.72); border: 1px solid var(--border); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); transition: opacity 0.35s; }
+  .ctl-off + .replay { opacity: 0; pointer-events: none; }
+  .map-box .gbar-overlay { bottom: 58px; }
+  .map-box .grade-btn { bottom: 100px; }
+  .race-wrap .ov-g { bottom: 60px; }
+  .race-fit { bottom: 60px; }
+  .race-3d { bottom: 60px; }
+  /* recording / sat-nav: the live screen fills the height */
+  .live-map-mode { min-height: calc(100dvh - 32px); }
+  .live-map-mode .live-speed-sm { font-size: 3rem; }
+  .live-map-mode .hold { min-height: 52px; }
+  /* planner: a big map; scroll down for the stops and buttons */
+  .plan-map { height: calc(100dvh - 24px); }
+}

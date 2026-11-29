@@ -19,7 +19,7 @@ import { profile, elevChart, gradeLines } from './elevation.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 1:00 AM (v41)';
+export const APP_VERSION = '30 Nov 2026, 2:00 AM (v42)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -1403,11 +1403,14 @@ async function planView(saved = null) {
     <form class="search-row" id="sf"><input type="search" id="sq" placeholder="Search for a place" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false"><button class="btn" type="submit">Search</button></form>
     <ul class="results" id="sr" hidden></ul>
     <div class="mode-row" id="pmode" role="group" aria-label="How the route finds its way">${Object.entries(ROUTE_MODES).map(([k, m]) => `<button class="mode-btn${k === st.mode ? ' on' : ''}" data-mode="${k}">${m.icon} ${m.label}</button>`).join('')}</div>
-    <div class="plan-map-wrap"><div class="map plan-map" id="pmap"></div><div class="map-chip" id="pchip"></div><button class="btn small ghost view3d-btn plan-tilt" id="ptilt" hidden>2D</button></div>
-    <p class="muted small" id="phint">Quick tap on the map to drop a stop (don't hold). Drag a pin to move it. The last stop 🏁 is where you're going. Pinch to zoom; two fingers turn and tilt the map. For water, fields or trails the map doesn't know, pick 📏 Straight and tap out the way.</p>
+    <div class="plan-map-wrap"><div class="map plan-map" id="pmap"></div><div class="map-chip" id="pchip"></div>
+      <div class="plan-cross" aria-hidden="true"></div>
+      <button class="btn plan-add" id="padd" type="button">＋ Add stop here</button>
+      <button class="btn small ghost view3d-btn plan-tilt" id="ptilt" hidden>2D</button></div>
+    <div class="plan-sum" id="psum"></div>
     <label class="check-row"><input type="checkbox" id="fromMe" ${st.fromMe ? 'checked' : ''}> Start from where I am</label>
     <ol class="stops" id="stops"></ol>
-    <div class="plan-sum" id="psum"></div>
+    <p class="muted small" id="phint">Two ways to add a point: tap the map, or move the map so the ＋ in the middle is on the spot and press <b>Add stop here</b>. Each new point becomes the finish 🏁; use ↑ to move a stop earlier. Drag a pin to move it. For water, fields or trails the map doesn't know, pick 📏 Straight.</p>
     <canvas class="chart elev-chart small" id="pelev" hidden></canvas>
     <section class="actions">
       <button class="btn start-alt" id="pgo" disabled>▶ Navigate and record</button>
@@ -1446,14 +1449,22 @@ async function planView(saved = null) {
       markers.push(map.addPin([x.la, x.lo], pinHTML(last ? '🏁' : k + 1, last ? 'dest' : ''), ([la, lo]) => { st.stops[k] = { la, lo, name: x.name.startsWith('Pin') ? x.name : 'Pin near ' + x.name }; changed(); }));
     });
     const o = origin();
-    $('#pchip').textContent = !st.fromMe && !st.start ? '👆 Tap the map to set your start'
-      : !st.stops.length ? '👆 Tap the map where you’re going'
-      : '👆 Tap to add a stop · last one is the finish';
+    const needStart = !st.fromMe && !st.start;
+    $('#pchip').textContent = needStart ? 'Tap the map, or line up the ＋ and press Set start'
+      : !st.stops.length ? 'Tap the map where you’re going, or line up the ＋'
+      : 'Tap the map or press ＋ to add another point. The newest one is the finish 🏁';
+    $('#padd').textContent = needStart ? '＋ Set start here' : !st.stops.length ? '🏁 Set finish here' : '＋ Add stop here';
+    // dashed line through the stops straight away, until the real route arrives
+    map.setDraft([...(o ? [[o.la, o.lo]] : []), ...st.stops.map(x => [x.la, x.lo])]);
     $('#stops').innerHTML = `
       <li class="stop-item origin"><span class="stop-tag ${o ? 'start' : ''}">S</span><span class="stop-name">${st.fromMe ? (st.me ? 'Your location' : 'Finding your location…') : st.start ? esc(st.start.name) : '<span class="muted">Tap the map to set the start</span>'}</span></li>
       ${st.stops.map((x, k) => `
       <li class="stop-item"><span class="stop-tag ${k === st.stops.length - 1 ? 'dest' : ''}">${k === st.stops.length - 1 ? '🏁' : k + 1}</span><span class="stop-name">${esc(x.name)}</span>
-        ${k ? `<button class="btn small ghost" data-up="${k}" aria-label="Move earlier">↑</button>` : ''}<button class="btn small ghost" data-del="${k}" aria-label="Remove stop">✕</button></li>`).join('')}`;
+        ${k ? `<button class="btn small ghost" data-up="${k}" aria-label="Move earlier">↑</button>` : ''}<button class="btn small ghost" data-del="${k}" aria-label="Remove stop">✕</button></li>`).join('')}
+      <li class="stop-item add-row"><span class="stop-tag add">＋</span><span class="stop-name">${st.stops.length ? 'Add another point' : 'Add where you’re going'}</span>
+        <button class="btn small ghost" type="button" data-addmap>📍 On the map</button><button class="btn small ghost" type="button" data-addsearch>🔍 Search</button></li>`;
+    $('#stops').querySelector('[data-addmap]').onclick = () => { $('.plan-map-wrap').scrollIntoView({ behavior: 'smooth', block: 'center' }); flashAdd(); };
+    $('#stops').querySelector('[data-addsearch]').onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); $('#sq').focus(); };
     $('#stops').querySelectorAll('[data-del]').forEach(b => b.onclick = () => { st.stops.splice(+b.dataset.del, 1); changed(); });
     $('#stops').querySelectorAll('[data-up]').forEach(b => b.onclick = () => { const k = +b.dataset.up; [st.stops[k - 1], st.stops[k]] = [st.stops[k], st.stops[k - 1]]; changed(); });
   }
@@ -1462,6 +1473,7 @@ async function planView(saved = null) {
     st.result = r;
     ['#pgo', '#psave', '#pshare'].forEach(id => { $(id).disabled = !r; });
     map.setRoute(r ? r.points.map(p => [p.la, p.lo]) : null);
+    if (r) map.setDraft(null);
     $('#pelev').hidden = true;
     if (!r) return;
     profile(r.points).then(p => {
@@ -1488,10 +1500,12 @@ async function planView(saved = null) {
         const r = await routeThrough([o, ...st.stops], st.mode, modeKmh());
         if (n !== reqNo) return;
         setResult(r);
-        if (fit) map.fit(r.points.map(p => [p.la, p.lo]));
+        const lls = r.points.map(p => [p.la, p.lo]);
+        if (fit || !map.inView(lls)) map.fit(lls);
       } catch (e) {
         if (n !== reqNo) return;
         setResult(null);
+        $('#pchip').textContent = `⚠ Couldn't get a route (${e.message}). Try again, or pick 📏 Straight`;
         $('#psum').innerHTML = `<span class="bad">Couldn't get a route right now (${esc(e.message)}). Check your connection and try again${st.mode !== 'line' ? ', or pick 📏 Straight' : ''}.</span>`;
       }
     }, 350);
@@ -1502,12 +1516,15 @@ async function planView(saved = null) {
     $('#pmode').querySelectorAll('.mode-btn').forEach(x => x.classList.toggle('on', x === b));
     changed();
   });
-  map.onClick(([la, lo]) => {
+  const addAt = ([la, lo]) => {
     const p = { la, lo };
     if (!st.fromMe && !st.start) st.start = { ...p, name: 'Pinned start' };
     else st.stops.push({ ...p, name: `Pin ${st.stops.length + 1}` });
     changed();
-  });
+  };
+  map.onClick(addAt);
+  $('#padd').onclick = () => addAt(map.center());
+  function flashAdd() { const b = $('#padd'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); }
   $('#fromMe').onchange = e => { st.fromMe = e.target.checked; if (!st.fromMe && !st.start && st.me) st.start = { ...st.me, name: 'Pinned start' }; changed(); };
 
   // place search: suggestions as you type, recent places when the box is empty, full search on Search
