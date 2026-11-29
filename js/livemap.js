@@ -23,6 +23,10 @@ export function webglOk() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
 }
 
+// the ghost on the live map: a big glowing ghost (the app's logo shape) with a label
+export const GHOST_SVG = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 28V14a10 10 0 0 1 20 0v14l-3.3-3-3.4 3-3.3-3-3.3 3-3.4-3z"/><circle cx="12.5" cy="14" r="2"/><circle cx="19.5" cy="14" r="2"/></svg>';
+const GHOST_HTML = `<div class="ghost-mk">${GHOST_SVG}<span class="spd">Ghost</span></div>`;
+
 const line = coords => ({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} });
 
 export class LiveMap {
@@ -109,7 +113,7 @@ export class LiveMap {
 
   setGhost(ll, label) {
     if (!this.ghost) {
-      this.ghost = this.marker('<div class="live-dot ghost-dot" style="--c:#ff2bd6"><i></i><span class="spd">Ghost</span></div>').setLngLat([ll[1], ll[0]]).addTo(this.map);
+      this.ghost = this.marker(GHOST_HTML).setLngLat([ll[1], ll[0]]).addTo(this.map);
     }
     this.ghost.setLngLat([ll[1], ll[0]]);
     const sp = this.ghost.getElement().querySelector('.spd');
@@ -131,6 +135,14 @@ export class LiveMap {
       this.map.easeTo({ center, bearing: 0, pitch: 0, zoom: this.userZoom ? this.map.getZoom() : Math.max(this.map.getZoom(), 15), duration: 700 });
     }
   }
+
+  // is this spot on screen (with a margin), and which way is "up" on the map
+  onScreen([la, lo], m = 30) {
+    const p = this.map.project([lo, la]), w = this.el.clientWidth, h = this.el.clientHeight;
+    // at a steep tilt, far spots end up near the horizon: count the top fifth as off screen
+    return p.x > m && p.x < w - m && p.y > Math.max(m, this.map.getPitch() > 40 ? h * 0.2 : m) && p.y < h - m;
+  }
+  bearingNow() { return this.map.getBearing(); }
 
   fitPoints(lls) {
     const b = new maplibregl.LngLatBounds();
@@ -185,7 +197,7 @@ export class FlatLiveMap {
     const sp = el?.querySelector('.spd'); if (sp) sp.textContent = speedText;
   }
   setGhost(ll, label) {
-    if (!this.ghost) this.ghost = L.marker(ll, { icon: L.divIcon({ className: 'dot-wrap', html: '<div class="live-dot ghost-dot" style="--c:#ff2bd6"><i></i><span class="spd">Ghost</span></div>', iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 900, interactive: false }).addTo(this.map);
+    if (!this.ghost) this.ghost = L.marker(ll, { icon: L.divIcon({ className: 'dot-wrap', html: GHOST_HTML, iconSize: [44, 44], iconAnchor: [22, 22] }), zIndexOffset: 900, interactive: false }).addTo(this.map);
     this.ghost.setLatLng(ll);
     const sp = this.ghost.getElement()?.querySelector('.spd'); if (sp) sp.textContent = label;
   }
@@ -194,6 +206,8 @@ export class FlatLiveMap {
     else this.map.panTo(ll);
   }
   fitPoints(lls) { this.map.fitBounds(L.latLngBounds(lls), { padding: [40, 40] }); }
+  onScreen(ll) { return this.map.getBounds().pad(-0.08).contains(ll); }
+  bearingNow() { return 0; }
   updateHeading() { return 0; }
   remove() { const m = this.map; try { m.stop(); } catch {} setTimeout(() => { try { m.remove(); } catch {} }, 600); }
 }
