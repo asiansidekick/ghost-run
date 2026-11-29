@@ -78,6 +78,9 @@ function weekPanel(done) {
   </section>`;
 }
 const driveTitle = d => d.name || `${cap(actOf(d).noun)}, ${fmtDate(d.startedAt)}`;
+// the label that points at a drive's dot in playback: its name, or just its start time
+const tagText = d => d.name || new Date(d.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const tagHTML = d => `<span class="tag"><em>${esc(tagText(d))}</em></span>`;
 
 function toast(msg, ms = 2600) {
   const el = $('#toast');
@@ -737,7 +740,7 @@ function renderDrive(drive, { own, save }) {
   L.circleMarker([last.la, last.lo], { radius: 7, color: '#fff', weight: 2, fillColor: '#111', fillOpacity: 1 }).bindPopup('Finish').addTo(map);
   map.fitBounds(L.latLngBounds(A.pts.map(p => [p.la, p.lo])), { padding: [24, 24] });
   const trail = L.polyline([], { color: '#fff', weight: 3, opacity: 0.85 }).addTo(map);
-  const marker = L.marker([first.la, first.lo], { icon: dotIcon(blue), zIndexOffset: 1000, interactive: false }).addTo(map);
+  const marker = L.marker([first.la, first.lo], { icon: dotIcon(blue, tagHTML(drive)), zIndexOffset: 1000, interactive: false }).addTo(map);
   // the 3D view (when on) mirrors the dot and trail
   let m3 = null, m3dot = null, m3trail = null, m3lines = null, m3grade = null;
   // elevation: worked out once from terrain data, kept with your own recordings
@@ -794,7 +797,7 @@ function renderDrive(drive, { own, save }) {
     m3grade = null; applyGrade();
     pins.forEach(p => m3.pin(p.ll, p.fill, p.title));
     m3trail = m3.liveLine('#fff', 3, 0.85);
-    m3dot = m3.dot(`<div class="live-dot${playing ? ' moving' : ''}" style="--c:${blue}"><i></i><span class="spd">0</span></div>`, [A.pts[idx].la, A.pts[idx].lo]);
+    m3dot = m3.dot(`<div class="live-dot${playing ? ' moving' : ''}" style="--c:${blue}"><i></i><span class="spd">0</span>${tagHTML(drive)}</div>`, [A.pts[idx].la, A.pts[idx].lo]);
     const p = A.pts[idx];
     m3dot.setLatLng([p.la, p.lo]); m3trail.setLatLngs(A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]));
     setSpd(p.v);
@@ -904,7 +907,7 @@ function renderDrive(drive, { own, save }) {
     location.hash = '#/drive/' + id;
   };
   if (own) {
-    $('#name').onchange = async e => { drive.name = e.target.value.trim(); await store.putDrive(drive); toast('Name saved.'); };
+    $('#name').onchange = async e => { drive.name = e.target.value.trim(); await store.putDrive(drive); dotEls().forEach(el => { const t = el.querySelector('.tag em'); if (t) t.textContent = tagText(drive); }); toast('Name saved.'); };
     $('#actSel').onchange = async e => {
       drive.activity = e.target.value;
       if (!actOf(drive).limits) delete drive.limits;
@@ -1039,8 +1042,8 @@ function mapHint(box, text = '🤏 Pinch to zoom · two fingers to turn and tilt
   box.addEventListener('touchstart', () => { clearTimeout(t); go(); }, { once: true, passive: true });
 }
 
-function dotIcon(color) {
-  return L.divIcon({ className: 'dot-wrap', html: `<div class="live-dot" style="--c:${color}"><i></i><span class="spd">0</span></div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+function dotIcon(color, extra = '') {
+  return L.divIcon({ className: 'dot-wrap', html: `<div class="live-dot" style="--c:${color}"><i></i><span class="spd">0</span>${extra}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
 }
 
 const RACE_COLORS = ['#00f0ff', '#ff2bd6', '#ffe14d', '#3cffb0', '#a78bfa', '#ff8a3d'];
@@ -1134,7 +1137,7 @@ function renderRace(group, fromHash) {
       ? 'These drives cover different roads, so each one plays from its own start, all at the same time.'
       : `Everyone starts together at the start of the shared stretch (${fmtKm(group.stretchM)}). Drives were made at different times, so traffic and lights differ.`}</p>
     <section class="card"><ol class="cmp-list">${entries.map((e, k) => `
-      <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name">${esc(e.label)}</span>
+      <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name"><input class="tag-input" data-k="${k}" value="${esc(e.drive.name || '')}" placeholder="${esc(tagText({ ...e.drive, name: '' }))}" aria-label="Name for this drive"><em>${esc(e.label)}</em></span>
       <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>`;
   $('#back').onclick = () => { if (fromHash) history.back(); else route(); };
   // full-screen replay: no tab bar over the map
@@ -1159,9 +1162,18 @@ function renderRace(group, fromHash) {
   }
   const dots = entries.map((e, k) => {
     const trail = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(map);
-    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span></div>`;
+    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span>${tagHTML(e.drive)}</div>`;
     const m = L.marker([e.A.pts[e.i0].la, e.A.pts[e.i0].lo], { icon: L.divIcon({ className: 'dot-wrap', html, iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 1000 - k, interactive: false }).addTo(map);
     return { e, trail, m, html };
+  });
+  // naming a drive here updates its label on the map (and saves it, if it's one of your stored drives)
+  view.querySelectorAll('.tag-input').forEach(inp => inp.onchange = async () => {
+    const d = dots[+inp.dataset.k];
+    d.e.drive.name = inp.value.trim();
+    const txt = tagText(d.e.drive);
+    for (const el of [d.m.getElement(), d.m3?.getElement()]) el?.querySelectorAll('.tag em').forEach(x => { x.textContent = txt; });
+    d.html = d.html.replace(/<span class="tag">.*?<\/span>/, tagHTML(d.e.drive));
+    if (d.e.drive.id && await store.getDrive(d.e.drive.id)) { await store.putDrive(d.e.drive); toast('Name saved.'); }
   });
   const firstNames = entries.map(e => e.label.split(',')[0]);
   const dupNames = new Set(firstNames).size < firstNames.length;

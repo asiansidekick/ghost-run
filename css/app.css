@@ -609,3 +609,15 @@ body[data-view=home] .topbar-link, body[data-view=plan] .topbar-link, body[data-
 .following .live-speed-sm { font-size: 3rem; }
 .voice-btn, .mapmode-btn { transition: opacity 0.35s; }
 .ctl-off .voice-btn, .ctl-off .mapmode-btn { opacity: 0; pointer-events: none; }
+
+/* playback: a name label on a leader line pointing at each drive's dot */
+.live-dot .tag { position: absolute; left: 50%; bottom: 50%; width: 0; height: 40px; border-left: 1.5px solid var(--c); transform-origin: 0 100%; transform: rotate(-28deg); pointer-events: none; z-index: 1; filter: drop-shadow(0 0 3px var(--c)); }
+.live-dot .tag em { position: absolute; left: 0; top: 0; transform: translate(-50%, -100%) rotate(28deg); transform-origin: 50% 100%; font: 700 11px/1.3 var(--mono); font-style: normal; letter-spacing: 0.06em; color: #04070c; background: var(--c); padding: 1px 6px; border-radius: 2px; white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+.live-dot.alt .tag { transform: rotate(28deg); }
+.live-dot.alt .tag em { transform: translate(-50%, -100%) rotate(-28deg); }
+.cam-chase .dot3d .live-dot .tag { height: 30px; }
+.cam-chase .dot3d .live-dot .tag em { font-size: 8px; }
+.tag-input { display: block; width: 100%; background: transparent; border: 0; border-bottom: 1px dashed var(--border); color: var(--text); font: 600 0.95rem var(--mono); padding: 2px 0; }
+.tag-input:focus { outline: none; border-bottom-color: var(--accent); }
+.cmp-name em { display: block; font-size: 0.75rem; }
+.cmp-list .cmp-pos[style] { color: #04070c; }
