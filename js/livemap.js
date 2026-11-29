@@ -1,7 +1,7 @@
 // The live map while recording: a 3D, heading-up view that turns with you (like a sat-nav),
 // or a flat north-up view. Built on MapLibre with OpenFreeMap vector maps (3D buildings, day and night);
 // loaded only when needed.
-import { styleNow, isVector, mapTheme, add3dBuildings, labelLayerId } from './basemap.js';
+import { styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, foldCredits } from './basemap.js';
 import { addTerrain } from './terrain.js';
 let loading = null;
 export function loadMapLibre() {
@@ -44,6 +44,7 @@ export class LiveMap {
       container: el, style, center: center ? [center[1], center[0]] : [100.5018, 13.7563],
       zoom: 16, pitch: 0, attributionControl: { compact: true }, dragRotate: true, pitchWithRotate: true,
     });
+    foldCredits(this.map);
     this.loaded = new Promise(res => this.map.once('style.load', () => {
       const m = this.map;
       if (this.vector) add3dBuildings(m, this.theme, 0.55);
