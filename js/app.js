@@ -417,6 +417,9 @@ function recordView() {
       } else if (st.off) {
         tb.className = 'turn-banner off';
         tb.innerHTML = `<span class="tb-arrow">⚠</span><span class="tb-text"><b>Off the route</b><small>${g.plan ? 'Finding a new route from here…' : 'Get back to the yellow line'}</small></span>`;
+      } else if (st.finished) {
+        tb.className = 'turn-banner';
+        tb.innerHTML = `<span class="tb-arrow">🏁</span><span class="tb-text"><b>Route done</b><small>Hold Stop to save your ${esc((ACTIVITIES[recorder.activity] || ACTIVITIES.drive).noun)}</small></span>`;
       } else if (nt) {
         tb.className = 'turn-banner' + (nt.dist < 120 ? ' soon' : '');
         const then = turns[turns.indexOf(nt.turn) + 1];
@@ -425,6 +428,9 @@ function recordView() {
       } else if (!turns) {
         tb.className = 'turn-banner';
         tb.innerHTML = `<span class="tb-arrow">…</span><span class="tb-text">Working out the turns…</span>`;
+      } else {
+        tb.className = 'turn-banner';
+        tb.innerHTML = `<span class="tb-arrow">↑</span><span class="tb-text"><b>${roundDist(st.remaining)}</b><small>On to the finish 🏁</small></span>`;
       }
       // one big readout, readable at a glance: seconds ahead or behind the ghost (or distance left)
       let big, lbl, sub;
