@@ -769,3 +769,5 @@ body:has(.live-map-mode) .live-map-wrap { min-height: 120px; }
 .times-tbl .t-best { color: var(--green); font-weight: 700; }
 .times-tbl .t-behind { color: var(--red); }
 .t-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.skip-btn { white-space: nowrap; font-size: 0.72rem; padding-left: 8px; padding-right: 8px; }
+.skip-btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); box-shadow: 0 0 12px rgba(0, 240, 255, 0.5); }

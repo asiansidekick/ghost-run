@@ -21,7 +21,7 @@ import { LiveLimit, isOver } from './livelimit.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 2:40 AM (v48)';
+export const APP_VERSION = '30 Nov 2026, 2:50 AM (v49)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -705,6 +705,7 @@ function renderDrive(drive, { own, save }) {
       <button class="btn small" id="play" aria-label="Play replay">▶</button>
       <input type="range" id="scrub" min="0" max="${A.pts.length - 1}" value="0" aria-label="Replay position">
       <button class="btn small ghost" id="rspeed" aria-label="Replay speed">20×</button>
+      ${skipBtn(store.settings().skipStops)}
     </div>
     <div class="readout" id="readout"></div>
     <div class="legend">${act.limits ? '<span><i class="sw blue"></i>Under the limit</span><span><i class="sw red"></i>Over the limit</span>' : `<span><i class="sw blue"></i>Your ${esc(act.noun)}</span>`}<span><i class="sw gap"></i>Recording gap</span>${motor ? '<span><i class="dot orange"></i>Hard braking or acceleration</span>' : ''}</div>
@@ -881,6 +882,17 @@ function renderDrive(drive, { own, save }) {
   // replay (20× real time to start); the dot glides between GPS fixes and leaves a trail
   let playing = false, raf = null, rate = 20, gSoft = null;
   $('#rspeed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
+  // playback clock: real time, or moving time only when stops are skipped
+  let T = store.settings().skipStops ? movingTimes(A.pts) : A.pts.map(p => p.t);
+  const toggleSkip = () => {
+    const on = !store.settings().skipStops;
+    store.saveSettings({ ...store.settings(), skipStops: on });
+    T = on ? movingTimes(A.pts) : A.pts.map(p => p.t);
+    $('#skip').outerHTML = skipBtn(on);
+    $('#skip').onclick = toggleSkip;
+    if (playing) { stopPlay(); $('#play').click(); }
+  };
+  $('#skip').onclick = toggleSkip;
   const ctl = autoHideControls($('.map-box'));
   const stopPlay = () => { playing = false; cancelAnimationFrame(raf); $('#play').textContent = '▶'; dotEls().forEach(d => d.classList.remove('moving')); ctl.playing(false); };
   $('#play').onclick = () => {
@@ -889,15 +901,15 @@ function renderDrive(drive, { own, save }) {
     playing = true; ctl.playing(true);
     $('#play').textContent = '❚❚';
     dotEls().forEach(d => d.classList.add('moving'));
-    let simT = A.pts[idx].t, lastFrame = performance.now();
+    let simT = T[idx], lastFrame = performance.now();
     const trailPts = A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]);
     const frameFn = now => {
       if (!playing) return;
       simT += (now - lastFrame) * rate; lastFrame = now;
       let j = idx;
-      while (j < A.pts.length - 1 && A.pts[j + 1].t <= simT) { j++; trailPts.push([A.pts[j].la, A.pts[j].lo]); }
-      const a = A.pts[j], b = A.pts[Math.min(j + 1, A.pts.length - 1)];
-      const f = b.t > a.t && !b.gapBefore ? Math.min(1, (simT - a.t) / (b.t - a.t)) : 0;
+      while (j < A.pts.length - 1 && T[j + 1] <= simT) { j++; trailPts.push([A.pts[j].la, A.pts[j].lo]); }
+      const jb = Math.min(j + 1, A.pts.length - 1), a = A.pts[j], b = A.pts[jb];
+      const f = T[jb] > T[j] && !b.gapBefore ? Math.min(1, (simT - T[j]) / (T[jb] - T[j])) : 0;
       const ll = [a.la + f * (b.la - a.la), a.lo + f * (b.lo - a.lo)];
       marker.setLatLng(ll);
       if (m3) {
@@ -1156,7 +1168,13 @@ async function raceFromStore(id) {
 // ---------- race replay: a moving dot per driver over the shared stretch ----------
 function renderRace(group, fromHash) {
   if (!fromHash && cleanup) { try { cleanup(); } catch {} cleanup = null; }
-  const entries = group.entries.slice(0, RACE_COLORS.length);
+  // "skip stops": everyone races on moving time only
+  const skip = !!store.settings().skipStops;
+  const entries = group.entries.slice(0, RACE_COLORS.length).map(e => {
+    if (!skip) return e;
+    const T = movingTimes(e.A.pts);
+    return { ...e, A: { ...e.A, pts: e.A.pts.map((p, i) => ({ ...p, t: T[i] })) }, ms: T[e.i1] - T[e.i0], orig: e };
+  });
   // you are always cyan; everyone else takes the next colours in order
   [...entries.filter(e => e.isRef), ...entries.filter(e => !e.isRef)].forEach((e, k) => { e.color = RACE_COLORS[k]; });
   const maxMs = Math.max(...entries.map(e => e.ms));
@@ -1180,14 +1198,15 @@ function renderRace(group, fromHash) {
       <button class="btn small" id="play" aria-label="Play">▶</button>
       <input type="range" id="scrub" min="0" max="${maxMs}" value="0" step="250" aria-label="Race position">
       <button class="btn small ghost" id="speed">20×</button>
+      ${skipBtn(skip)}
     </div>
     <div class="race-hud" id="hud"></div>
-    <p class="muted small">${group.sameRoute === false
+    <p class="muted small">${skip ? '<b>Stops skipped:</b> time stood still at lights and in traffic is cut out, so this race is on moving time only. ' : ''}${group.sameRoute === false
       ? 'These drives cover different roads, so each one plays from its own start, all at the same time.'
       : `Everyone starts together at the start of the shared stretch (${fmtKm(group.stretchM)}). Drives were made at different times, so traffic and lights differ.`}</p>
     <section class="card"><ol class="cmp-list">${entries.map((e, k) => `
       <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name"><input class="tag-input" data-k="${k}" value="${esc(e.drive.name || '')}" placeholder="${esc(tagText({ ...e.drive, name: '' }))}" aria-label="Name for this drive"><em>${esc(e.label)}</em></span>
-      <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>
+      <span class="cmp-time">${fmtClock((e.orig || e).ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>
     ${timesTable(entries)}`;
   $('#back').onclick = () => { if (fromHash) history.back(); else route(); };
   // full-screen replay: no tab bar over the map
@@ -1368,11 +1387,26 @@ function renderRace(group, fromHash) {
   };
   $('#scrub').oninput = e => { stop(); t = +e.target.value; draw(); };
   $('#speed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
+  $('#skip').onclick = () => {
+    store.saveSettings({ ...store.settings(), skipStops: !skip });
+    if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
+    renderRace(group, fromHash);
+  };
   draw();
   if (webglOk() && store.settings().raceView !== '2d') set3D(true);
   mapHint($('.race-wrap'), matchMedia('(pointer: coarse)').matches ? '🤏 Pinch to zoom · tap the map for buttons' : 'Scroll to zoom · click the map for buttons');
   cleanup = () => { stop(); ctl.stop(); dropMap(map); if (m3) { m3.remove(); m3 = null; } };
 }
+
+// Times with the stops squeezed out: each point's time counts only time spent moving (faster than
+// 2 km/h, the same rule as moving time everywhere else), so a replay can skip lights and traffic.
+function movingTimes(P) {
+  const T = new Array(P.length);
+  T[0] = P[0].t;
+  for (let i = 1; i < P.length; i++) T[i] = T[i - 1] + (!P[i].gapBefore && (P[i].v > 2 || P[i - 1].v > 2) ? P[i].t - P[i - 1].t : 0);
+  return T;
+}
+const skipBtn = on => `<button class="btn small ghost skip-btn${on ? ' on' : ''}" id="skip" aria-pressed="${!!on}" title="Play moving time only">⏭ Skip stops</button>`;
 
 // Moving time over the part being raced (the same rule as a drive's own stats: any stretch where
 // you were going faster than a crawl), so time stuck at lights and in traffic can be set aside.
@@ -1383,12 +1417,12 @@ function movingMs(e) {
   return ms;
 }
 function timesTable(entries) {
-  const rows = entries.map(e => ({ e, mv: movingMs(e) })).map(r => ({ ...r, st: Math.max(0, r.e.ms - r.mv) })).sort((a, b) => a.mv - b.mv);
+  const rows = entries.map(e => ({ e, mv: movingMs(e.orig || e) })).map(r => ({ ...r, st: Math.max(0, (r.e.orig || r.e).ms - r.mv) })).sort((a, b) => a.mv - b.mv);
   const best = rows[0].mv;
   return `<section class="card times-card"><h2 class="section-title">Moving time</h2>
     <p class="muted small">Time actually on the move, leaving out stops at lights and in traffic.</p>
     <table class="tbl times-tbl"><thead><tr><th></th><th>Total</th><th>Moving</th><th>Stopped</th><th></th></tr></thead><tbody>${rows.map(({ e, mv, st }, k) => `
-      <tr><td><span class="t-dot" style="background:${e.color}"></span>${esc(tagText(e.drive))}</td><td>${fmtClock(e.ms)}</td><td class="t-mv">${fmtClock(mv)}</td><td>${fmtClock(st)}</td>
+      <tr><td><span class="t-dot" style="background:${e.color}"></span>${esc(tagText(e.drive))}</td><td>${fmtClock((e.orig || e).ms)}</td><td class="t-mv">${fmtClock(mv)}</td><td>${fmtClock(st)}</td>
       <td class="${k ? 't-behind' : 't-best'}">${k ? '+' + fmtClock(mv - best) : 'best'}</td></tr>`).join('')}</tbody></table></section>`;
 }
 
