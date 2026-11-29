@@ -574,3 +574,8 @@ body[data-view=home] .topbar-link, body[data-view=plan] .topbar-link, body[data-
 /* single drive: the steepness button moves down out of the speed panel's way */
 .map-box .grade-btn { top: auto; bottom: 48px; left: 8px; }
 @media (pointer: fine) { .map-box .grade-btn { left: 8px; } }
+
+/* replays: map buttons fade out while playing; a tap on the map brings them back */
+.view3d-btn, .race-fit, .grade-btn, .map-credits span { transition: opacity 0.35s; }
+.ctl-off .view3d-btn, .ctl-off .race-fit, .ctl-off .grade-btn, .ctl-off .map-credits span { opacity: 0; pointer-events: none; }
+.ov.done .ov-spd b { color: var(--accent-2); text-shadow: 0 0 16px rgba(255, 43, 214, 0.6); }

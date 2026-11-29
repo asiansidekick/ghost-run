@@ -123,7 +123,8 @@ export class Map3D {
   // Several moving dots: a camera that glides, eased by time (not by frame) so it's equally smooth
   // at any frame rate. It pans quickly, zooms out quickly when someone nears the edge, zooms in
   // slowly as the pack bunches up, and slowly turns to face the way the race is heading.
-  track(lls, padding = 50, heading = null, must = null) {
+  // focus: when pinched in, centre on this point (you) instead of the whole pack
+  track(lls, padding = 50, heading = null, must = null, focus = null) {
     const now = performance.now(), dt = Math.min(0.1, ((now - (this.lastTrack || now)) / 1000) || 0.016);
     this.lastTrack = now;
     const ease = tau => 1 - Math.exp(-dt / tau);
@@ -134,7 +135,7 @@ export class Map3D {
     lls.forEach(([la, lo]) => b.extend([lo, la]));
     const cam = this.map.cameraForBounds(b, { padding, maxZoom: 18, bearing: nb });
     if (!cam) return;
-    const c = this.map.getCenter(), tc = maplibregl.LngLat.convert(cam.center);
+    const c = this.map.getCenter(), tc = focus ? new maplibregl.LngLat(focus[1], focus[0]) : maplibregl.LngLat.convert(cam.center);
     let tz = Math.min(18.5, cam.zoom - 0.5 + this.zoomBias);
     // whoever is off screen (or about to be) wins: zoom out until they're back
     const off = (must || lls).some(p => !this.inView(p, 0.06));

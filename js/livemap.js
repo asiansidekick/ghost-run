@@ -55,9 +55,15 @@ export class LiveMap {
       this.ready = true;
       res();
     }));
-    // a finger on the map means "let me look around": stop following until Re-centre
+    // dragging, turning or tilting the map means "let me look around": stop following until Re-centre
     for (const ev of ['dragstart', 'rotatestart', 'pitchstart']) this.map.on(ev, e => { if (e.originalEvent && this.onUserMove) this.onUserMove(); });
-    this.map.on('zoomstart', e => { if (e.originalEvent && this.onUserMove) this.onUserMove(); });
+    // a pinch (or mouse wheel) only zooms: the sat-nav keeps following, at the new distance
+    this.zoomBias = 0;
+    this.map.on('zoom', e => { if (!e.originalEvent) return; this.userZoom = true; if (this.mode === 'pov') this.zoomBias = Math.max(-5, Math.min(2.5, this.map.getZoom() - 17.6)); });
+    // no camera moves while fingers are on the map, so they don't fight the pinch
+    this.touches = 0;
+    const tc = e => { this.touches = e.touches.length; if (!this.touches) this.touchEnd = performance.now(); };
+    for (const ev of ['touchstart', 'touchend', 'touchcancel']) el.addEventListener(ev, tc, { passive: true });
   }
 
   marker(html, cls) {
@@ -114,14 +120,15 @@ export class LiveMap {
   // tilts like a sat-nav and puts you low on the screen so you see the road ahead.
   follow(ll, ahead) {
     const center = [ll[1], ll[0]];
+    if (this.touches || performance.now() - (this.touchEnd || 0) < 300) return;
     if (this.mode === 'pov') {
       const h = this.el.clientHeight;
-      this.map.easeTo({ center, bearing: this.heading, pitch: 60, zoom: 17.6, offset: [0, h * 0.2], duration: 900, easing: t => t });
-    } else if (ahead) {
+      this.map.easeTo({ center, bearing: this.heading, pitch: 60, zoom: 17.6 + this.zoomBias, offset: [0, h * 0.2], duration: 900, easing: t => t });
+    } else if (ahead && !this.userZoom) {
       const b = new maplibregl.LngLatBounds(center, center).extend([ahead[1], ahead[0]]);
       this.map.fitBounds(b, { padding: { top: 140, bottom: 90, left: 50, right: 90 }, maxZoom: 17, bearing: 0, pitch: 0, duration: 700 });
     } else {
-      this.map.easeTo({ center, bearing: 0, pitch: 0, zoom: Math.max(this.map.getZoom(), 15), duration: 700 });
+      this.map.easeTo({ center, bearing: 0, pitch: 0, zoom: this.userZoom ? this.map.getZoom() : Math.max(this.map.getZoom(), 15), duration: 700 });
     }
   }
 
