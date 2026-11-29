@@ -40,28 +40,47 @@ export class GuideTracker {
     return { i: best, d: bd };
   }
 
+  // Last index whose distance along the route is at most `m`, starting from `from`.
+  upTo(from, m) {
+    let i = Math.max(0, from);
+    while (i < this.pts.length - 1 && this.cum[i + 1] <= m) i++;
+    return i;
+  }
+
   update(p) {
     const n = this.pts.length;
+    const step = this.lastP ? hav(this.lastP.la, this.lastP.lo, p.la, p.lo) : 0;
+    this.lastP = p;
     if (this.idx < 0) {
       let end = n - 1;
       if (!this.anywhere) while (end > 0 && this.cum[end] > START_ZONE_M) end--;
-      const m = this.nearest(p, 0, end);
-      if (m.d > ON_ROUTE_M) {
+      // the earliest stretch of the route you're on, not just the nearest point: on a loop or a
+      // short route the finish can be as close as the start
+      let i = 0;
+      while (i <= end && hav(this.pts[i].la, this.pts[i].lo, p.la, p.lo) > ON_ROUTE_M) i++;
+      if (i > end) {
         this.state = { started: false, distToStart: hav(this.pts[0].la, this.pts[0].lo, p.la, p.lo), remaining: this.total };
         return this.state;
       }
-      this.idx = m.i;
+      const d = k => hav(this.pts[k].la, this.pts[k].lo, p.la, p.lo);
+      while (i < end && d(i + 1) <= d(i)) i++;
+      this.idx = i;
+      this.budget = 0;
       this.startT = p.t;
-      this.guideStartT = this.hasTimes ? this.pts[m.i].t : null;
+      this.guideStartT = this.hasTimes ? this.pts[i].t : null;
     }
-    let m = this.nearest(p, this.idx - 10, this.idx + 120);
+    // you can't get further along the route than you've actually moved (plus a little for GPS
+    // wobble), so GPS jitter at the start of a loop never jumps you to the finish
+    this.budget += step;
+    const reach = this.upTo(this.idx, this.cum[this.idx] + this.budget + 150);
+    let m = this.nearest(p, this.idx - 10, Math.min(this.idx + 120, reach));
     if (m.d > ON_ROUTE_M) {
-      // rejoined further along (or took a short cut)? look over the whole route
-      const g = this.nearest(p, 0, n - 1);
+      // rejoined further along (or took a short cut)? look over the route up to how far you've come
+      const g = this.nearest(p, 0, reach);
       if (g.d <= ON_ROUTE_M / 2) m = g;
     }
     const off = m.d > ON_ROUTE_M;
-    if (!off) this.idx = m.i;
+    if (!off) { this.idx = m.i; this.budget = 0; }
     const remaining = Math.max(0, this.total - this.cum[this.idx]);
     const st = { started: true, off, offBy: m.d, idx: this.idx, remaining, finished: remaining < 40 && !off };
     if (this.hasTimes) {
