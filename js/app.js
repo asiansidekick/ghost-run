@@ -19,7 +19,7 @@ import { profile, elevChart, gradeLines } from './elevation.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '25 Nov 2026, 2:20 AM (v37)';
+export const APP_VERSION = '30 Nov 2026, 1:00 AM (v41)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -1698,7 +1698,18 @@ function settingsView() {
 
 // ---------- start ----------
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    // look for a new version whenever the app comes back to the front (a home-screen app is often
+    // only paused in the background, not restarted, so it would otherwise keep the old one)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // a new version has taken over: reload once to show it (but never in the middle of a recording)
+  let hadController = !!navigator.serviceWorker.controller, reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (reloaded || recorder.active) return;
+    reloaded = true; location.reload();
+  });
 }
 if (webglOk()) loadStyle(); // fetch the map style early so maps open straight away
 route();
