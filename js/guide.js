@@ -78,12 +78,13 @@ export class GuideTracker {
     if (!this.hasTimes || this.startT == null) return null;
     const target = this.guideStartT + (t - this.startT);
     const P = this.pts;
-    if (target >= P[P.length - 1].t) return { la: P[P.length - 1].la, lo: P[P.length - 1].lo, done: true, v: 0 };
+    if (target >= P[P.length - 1].t) return { la: P[P.length - 1].la, lo: P[P.length - 1].lo, done: true, v: 0, prog: this.total };
     let lo = 0, hi = P.length - 1;
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (P[mid].t <= target) lo = mid; else hi = mid; }
     const a = P[lo], b = P[hi];
     const f = b.t > a.t ? (target - a.t) / (b.t - a.t) : 0;
     const v = b.t > a.t ? hav(a.la, a.lo, b.la, b.lo) / ((b.t - a.t) / 1000) * 3.6 : 0;
-    return { la: a.la + f * (b.la - a.la), lo: a.lo + f * (b.lo - a.lo), done: false, v };
+    // prog: metres along the route, to compare with yours (cum[idx])
+    return { la: a.la + f * (b.la - a.la), lo: a.lo + f * (b.lo - a.lo), done: false, v, prog: this.cum[lo] + f * (this.cum[hi] - this.cum[lo]) };
   }
 }

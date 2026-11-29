@@ -10,7 +10,7 @@ import { sampleDrive } from './sample.js';
 import { compareGroup, positionAt, timeAtProg } from './compare.js';
 import { guideFromDrive, guideFromRoute } from './guide.js';
 import { turnsFor, arrowFor, roundDist, Voice } from './turns.js';
-import { LiveMap, FlatLiveMap, loadMapLibre, webglOk } from './livemap.js';
+import { LiveMap, FlatLiveMap, loadMapLibre, webglOk, GHOST_SVG } from './livemap.js';
 import { searchPlaces, suggestPlaces, fuzzyScore, dedupe, routeThrough } from './plan.js';
 import { addBasemap, loadStyle, creditsButton } from './basemap.js';
 import { open3D, pinchZoom } from './map3d.js';
@@ -78,6 +78,9 @@ function weekPanel(done) {
   </section>`;
 }
 const driveTitle = d => d.name || `${cap(actOf(d).noun)}, ${fmtDate(d.startedAt)}`;
+// the label that points at a drive's dot in playback: its name, or just its start time
+const tagText = d => d.name || new Date(d.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const tagHTML = d => `<span class="tag"><em>${esc(tagText(d))}</em></span>`;
 
 function toast(msg, ms = 2600) {
   const el = $('#toast');
@@ -315,7 +318,7 @@ function recordView() {
   }
   const g = recorder.guide;
   view.innerHTML = `
-    <section class="live live-map-mode">
+    <section class="live live-map-mode${g ? ' following' : ''}">
       <div class="live-top">
         <div class="live-speed-sm"><span id="lv">0</span><small id="lvu">km/h</small></div>
         <div class="live-mini">
@@ -323,6 +326,7 @@ function recordView() {
           <div><span id="ld">0 m</span><small>distance</small></div>
         </div>
         <div class="live-status" id="ls">Waiting for GPS…</div>
+        ${g ? '<div class="guide-hud" id="gh"><div class="gh-big"><b id="ghV"></b><span id="ghL"></span></div><div class="gh-sub" id="ghS"></div></div>' : ''}
       </div>
       <div class="live-map-wrap">
         <div id="lmap" class="live-map"></div>
@@ -330,7 +334,7 @@ function recordView() {
         <button class="btn small ghost mapmode-btn" id="mapmode" aria-label="Switch map view"></button>
         ${g ? `<div class="turn-banner" id="tb"><span class="tb-arrow">…</span><span class="tb-text">Working out the turns…</span></div>
         <button class="btn small ghost voice-btn" id="voice" aria-label="Voice on or off"></button>
-        <div class="guide-hud" id="gh"></div>` : ''}
+        <div class="ghost-edge" id="ge" hidden><i class="ge-arrow"></i>${GHOST_SVG}<b id="geT"></b></div>` : ''}
       </div>
       <div class="live-flags ${g ? 'compact' : ''}" id="lf"></div>
       <button class="btn big hold" id="stop"><span class="hold-fill"></span><span class="hold-label">Hold to stop</span></button>
@@ -405,14 +409,21 @@ function recordView() {
         tb.className = 'turn-banner';
         tb.innerHTML = `<span class="tb-arrow">…</span><span class="tb-text">Working out the turns…</span>`;
       }
-      let html;
-      if (!st || !st.started) html = `<b>Head to the start</b><span>${st && st.distToStart != null ? fmtKm(st.distToStart) + ' away' : 'Waiting for GPS'}</span>`;
-      else if (st.finished) html = `<b>🏁 Route done</b>${st.deltaS != null ? `<span class="${st.deltaS <= 0 ? 'good' : 'bad'}">${fmtGap(st.deltaS)}</span>` : ''}`;
-      else html = `${st.off ? `<b class="bad">${g.plan ? 'Finding a new route…' : `Off the route (${fmtKm(st.offBy)})`}</b>` : `<b>${fmtKm(st.remaining)} to go${eta(st)}</b>`}${st.deltaS != null ? `<span class="${st.deltaS <= 0 ? 'good' : 'bad'}">${fmtGap(st.deltaS)}</span>` : ''}`;
-      $('#gh').innerHTML = html;
+      // one big readout, readable at a glance: seconds ahead or behind the ghost (or distance left)
+      let big, lbl, sub;
+      const togo = st && st.started ? `${fmtKm(st.remaining)} to go${eta(st)}` : '';
+      if (!st || !st.started) { big = st && st.distToStart != null ? fmtKm(st.distToStart) : '…'; lbl = 'to start'; sub = st ? 'Head to the green dot' : 'Waiting for GPS'; }
+      else if (st.off) { big = 'OFF'; lbl = 'route'; sub = g.plan ? 'Finding a new route…' : `${fmtKm(st.offBy)} from the line`; }
+      else if (st.deltaS != null) {
+        const a = Math.abs(Math.round(st.deltaS));
+        big = a < 1 ? '0 s' : (st.deltaS < 0 ? '−' : '+') + (a >= 60 ? `${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}` : `${a} s`);
+        lbl = a < 1 ? 'level' : st.deltaS < 0 ? 'ahead' : 'behind';
+        sub = st.finished ? '🏁 Route done' : togo;
+      } else { big = st.finished ? '🏁' : fmtKm(st.remaining); lbl = st.finished ? 'done' : 'to go'; sub = st.finished ? 'Route done' : eta(st).replace(/^ · /, ''); }
+      $('#ghV').innerHTML = esc(big).replace(/^([−+]?[\d.:]+)\s*(\S+)$/, '$1<small>$2</small>'); $('#ghL').textContent = lbl; $('#ghS').innerHTML = sub; $('#ghS').hidden = !sub;
       maybeReroute(st);
-      const tint = st && st.started && !st.off && st.deltaS != null && Math.abs(st.deltaS) >= 1 ? (st.deltaS < 0 ? ' ahead' : ' behind') : '';
-      $('#gh').className = 'guide-hud' + tint;
+      const tint = st && st.started && st.off ? ' behind' : st && st.started && st.deltaS != null && Math.abs(st.deltaS) >= 1 ? (st.deltaS < 0 ? ' ahead' : ' behind') : '';
+      $('#gh').className = 'guide-hud big' + tint;
     }
   };
   // planned routes: expected time left, scaled from the directions service's estimate
@@ -472,14 +483,32 @@ function recordView() {
     while (i < tr.cum.length - 1 && tr.cum[i] < target) i++;
     return [g.points[i].la, g.points[i].lo];
   }
-  // the ghost glides between updates, timed from the latest GPS fix
+  // the ghost glides between updates, timed from the latest GPS fix; when it's off screen,
+  // an arrow at the edge of the map points to it
   const ghostTick = ghostOn ? setInterval(() => {
     const tr = recorder.tracker;
     if (!tr || !recorder.last || recorder.lastFixAt == null) return;
     const gp = tr.ghostAt(recorder.last.t + (Date.now() - recorder.lastFixAt));
-    if (!gp) return;
-    map.setGhost([gp.la, gp.lo], gp.done ? 'Ghost 🏁' : `Ghost ${Math.round(gp.v)}`);
+    if (!gp) { $('#ge').hidden = true; return; }
+    const ll = [gp.la, gp.lo];
+    map.setGhost(ll, gp.done ? 'Ghost 🏁' : 'Ghost');
+    const edge = $('#ge');
+    if (map.onScreen(ll)) { edge.hidden = true; return; }
+    const me = recorder.last, wrap = $('.live-map-wrap');
+    const ang = (bearing(me.la, me.lo, gp.la, gp.lo) - map.bearingNow()) * Math.PI / 180;
+    const w = wrap.clientWidth, h = wrap.clientHeight, dx = Math.sin(ang), dy = -Math.cos(ang);
+    // walk out from the middle to the edge of the map (inside the banner and readout)
+    const top = $('#tb') ? $('#tb').offsetHeight + 20 : 16, bottom = 40;
+    const cx = w / 2, cy = (top + h - bottom) / 2, rx = w / 2 - 40, ry = (h - bottom - top) / 2 - 24;
+    const k = Math.min(Math.abs(dx) > 1e-3 ? rx / Math.abs(dx) : 1e9, Math.abs(dy) > 1e-3 ? ry / Math.abs(dy) : 1e9);
+    edge.hidden = false;
+    edge.style.left = (cx + dx * k) + 'px'; edge.style.top = (cy + dy * k) + 'px';
+    edge.querySelector('.ge-arrow').style.transform = `rotate(${ang}rad)`;
+    $('#geT').textContent = fmtKm(hav(me.la, me.lo, gp.la, gp.lo));
   }, 250) : null;
+  // map buttons (voice, 3D / north up) fade after a moment; a tap on the map brings them back
+  const ctlLive = g ? autoHideControls($('.live-map-wrap')) : null;
+  if (ctlLive) ctlLive.playing(true);
   const tick = setInterval(() => { if (recorder.startedAt) $('#lt').textContent = fmtClock(Date.now() - recorder.startedAt); }, 1000);
   recorder.addEventListener('update', upd);
   upd();
@@ -499,7 +528,7 @@ function recordView() {
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
   btn.addEventListener('contextmenu', e => e.preventDefault());
-  cleanup = () => { clearInterval(tick); clearInterval(ghostTick); recorder.removeEventListener('update', upd); map.remove(); };
+  cleanup = () => { clearInterval(tick); clearInterval(ghostTick); if (ctlLive) ctlLive.stop(); recorder.removeEventListener('update', upd); map.remove(); };
 }
 
 // A single drive from a GPX or CSV file (ours or another logger's). Returns null for anything else.
@@ -711,7 +740,7 @@ function renderDrive(drive, { own, save }) {
   L.circleMarker([last.la, last.lo], { radius: 7, color: '#fff', weight: 2, fillColor: '#111', fillOpacity: 1 }).bindPopup('Finish').addTo(map);
   map.fitBounds(L.latLngBounds(A.pts.map(p => [p.la, p.lo])), { padding: [24, 24] });
   const trail = L.polyline([], { color: '#fff', weight: 3, opacity: 0.85 }).addTo(map);
-  const marker = L.marker([first.la, first.lo], { icon: dotIcon(blue), zIndexOffset: 1000, interactive: false }).addTo(map);
+  const marker = L.marker([first.la, first.lo], { icon: dotIcon(blue, tagHTML(drive)), zIndexOffset: 1000, interactive: false }).addTo(map);
   // the 3D view (when on) mirrors the dot and trail
   let m3 = null, m3dot = null, m3trail = null, m3lines = null, m3grade = null;
   // elevation: worked out once from terrain data, kept with your own recordings
@@ -768,7 +797,7 @@ function renderDrive(drive, { own, save }) {
     m3grade = null; applyGrade();
     pins.forEach(p => m3.pin(p.ll, p.fill, p.title));
     m3trail = m3.liveLine('#fff', 3, 0.85);
-    m3dot = m3.dot(`<div class="live-dot${playing ? ' moving' : ''}" style="--c:${blue}"><i></i><span class="spd">0</span></div>`, [A.pts[idx].la, A.pts[idx].lo]);
+    m3dot = m3.dot(`<div class="live-dot${playing ? ' moving' : ''}" style="--c:${blue}"><i></i><span class="spd">0</span>${tagHTML(drive)}</div>`, [A.pts[idx].la, A.pts[idx].lo]);
     const p = A.pts[idx];
     m3dot.setLatLng([p.la, p.lo]); m3trail.setLatLngs(A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]));
     setSpd(p.v);
@@ -878,7 +907,7 @@ function renderDrive(drive, { own, save }) {
     location.hash = '#/drive/' + id;
   };
   if (own) {
-    $('#name').onchange = async e => { drive.name = e.target.value.trim(); await store.putDrive(drive); toast('Name saved.'); };
+    $('#name').onchange = async e => { drive.name = e.target.value.trim(); await store.putDrive(drive); dotEls().forEach(el => { const t = el.querySelector('.tag em'); if (t) t.textContent = tagText(drive); }); toast('Name saved.'); };
     $('#actSel').onchange = async e => {
       drive.activity = e.target.value;
       if (!actOf(drive).limits) delete drive.limits;
@@ -1013,8 +1042,8 @@ function mapHint(box, text = '🤏 Pinch to zoom · two fingers to turn and tilt
   box.addEventListener('touchstart', () => { clearTimeout(t); go(); }, { once: true, passive: true });
 }
 
-function dotIcon(color) {
-  return L.divIcon({ className: 'dot-wrap', html: `<div class="live-dot" style="--c:${color}"><i></i><span class="spd">0</span></div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+function dotIcon(color, extra = '') {
+  return L.divIcon({ className: 'dot-wrap', html: `<div class="live-dot" style="--c:${color}"><i></i><span class="spd">0</span>${extra}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
 }
 
 const RACE_COLORS = ['#00f0ff', '#ff2bd6', '#ffe14d', '#3cffb0', '#a78bfa', '#ff8a3d'];
@@ -1108,7 +1137,7 @@ function renderRace(group, fromHash) {
       ? 'These drives cover different roads, so each one plays from its own start, all at the same time.'
       : `Everyone starts together at the start of the shared stretch (${fmtKm(group.stretchM)}). Drives were made at different times, so traffic and lights differ.`}</p>
     <section class="card"><ol class="cmp-list">${entries.map((e, k) => `
-      <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name">${esc(e.label)}</span>
+      <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name"><input class="tag-input" data-k="${k}" value="${esc(e.drive.name || '')}" placeholder="${esc(tagText({ ...e.drive, name: '' }))}" aria-label="Name for this drive"><em>${esc(e.label)}</em></span>
       <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>`;
   $('#back').onclick = () => { if (fromHash) history.back(); else route(); };
   // full-screen replay: no tab bar over the map
@@ -1133,9 +1162,18 @@ function renderRace(group, fromHash) {
   }
   const dots = entries.map((e, k) => {
     const trail = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(map);
-    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span></div>`;
+    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span>${tagHTML(e.drive)}</div>`;
     const m = L.marker([e.A.pts[e.i0].la, e.A.pts[e.i0].lo], { icon: L.divIcon({ className: 'dot-wrap', html, iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 1000 - k, interactive: false }).addTo(map);
     return { e, trail, m, html };
+  });
+  // naming a drive here updates its label on the map (and saves it, if it's one of your stored drives)
+  view.querySelectorAll('.tag-input').forEach(inp => inp.onchange = async () => {
+    const d = dots[+inp.dataset.k];
+    d.e.drive.name = inp.value.trim();
+    const txt = tagText(d.e.drive);
+    for (const el of [d.m.getElement(), d.m3?.getElement()]) el?.querySelectorAll('.tag em').forEach(x => { x.textContent = txt; });
+    d.html = d.html.replace(/<span class="tag">.*?<\/span>/, tagHTML(d.e.drive));
+    if (d.e.drive.id && await store.getDrive(d.e.drive.id)) { await store.putDrive(d.e.drive); toast('Name saved.'); }
   });
   const firstNames = entries.map(e => e.label.split(',')[0]);
   const dupNames = new Set(firstNames).size < firstNames.length;
