@@ -21,7 +21,7 @@ import { LiveLimit, isOver } from './livelimit.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 2:30 AM (v47)';
+export const APP_VERSION = '30 Nov 2026, 2:40 AM (v48)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -81,8 +81,11 @@ function weekPanel(done) {
 }
 const driveTitle = d => d.name || `${cap(actOf(d).noun)}, ${fmtDate(d.startedAt)}`;
 // the label that points at a drive's dot in playback: its name, or just its start time
-const tagText = d => d.name || new Date(d.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const tagHTML = d => `<span class="tag"><em>${esc(tagText(d))}</em></span>`;
+const tagText = d => d.name || new Date(d.startedAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+// k: which drive this is; each one's leader line leans and reaches out differently, so labels
+// of drives sitting together (at the start, say) fan out instead of piling up
+const FAN = [[-30, 38], [30, 38], [-10, 72], [10, 72], [-45, 104], [45, 104]];
+const tagHTML = (d, k = 0) => { const [a, l] = FAN[k % FAN.length]; return `<span class="tag" style="--ang:${a}deg;--len:${l}px;--tx:${a < 0 ? -92 : -8}%"><em>${esc(tagText(d))}</em></span>`; };
 
 function toast(msg, ms = 2600) {
   const el = $('#toast');
@@ -1209,7 +1212,7 @@ function renderRace(group, fromHash) {
   }
   const dots = entries.map((e, k) => {
     const trail = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(map);
-    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span>${tagHTML(e.drive)}</div>`;
+    const html = `<div class="live-dot race${k % 2 ? " alt" : ""}" style="--c:${e.color}"><i></i><b>${k + 1}</b><span class="spd">0</span>${tagHTML(e.drive, k)}</div>`;
     const m = L.marker([e.A.pts[e.i0].la, e.A.pts[e.i0].lo], { icon: L.divIcon({ className: 'dot-wrap', html, iconSize: [26, 26], iconAnchor: [13, 13] }), zIndexOffset: 1000 - k, interactive: false }).addTo(map);
     return { e, trail, m, html };
   });
@@ -1219,7 +1222,7 @@ function renderRace(group, fromHash) {
     d.e.drive.name = inp.value.trim();
     const txt = tagText(d.e.drive);
     for (const el of [d.m.getElement(), d.m3?.getElement()]) el?.querySelectorAll('.tag em').forEach(x => { x.textContent = txt; });
-    d.html = d.html.replace(/<span class="tag">.*?<\/span>/, tagHTML(d.e.drive));
+    d.html = d.html.replace(/<span class="tag"[^>]*>.*?<\/span>/, tagHTML(d.e.drive, +inp.dataset.k));
     const tc = view.querySelector('.times-card'); if (tc) tc.outerHTML = timesTable(entries);
     if (d.e.drive.id && await store.getDrive(d.e.drive.id)) { await store.putDrive(d.e.drive); toast('Name saved.'); }
   });

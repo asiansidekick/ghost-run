@@ -124,6 +124,14 @@ function loadLeafletGL() {
 }
 
 // Map credits as a small (i) in the corner that opens on tap, instead of a strip across the map.
+// MapLibre opens its map credits as a wide bar on small screens; fold them to the (i) button
+// (tap it to read them) so they don't sit over the map's own buttons.
+export function foldCredits(map) {
+  const fold = () => map.getContainer().querySelectorAll('.maplibregl-ctrl-attrib.maplibregl-compact-show').forEach(el => { el.classList.remove('maplibregl-compact-show'); el.removeAttribute('open'); });
+  map.once('load', fold); map.once('idle', fold);
+  setTimeout(fold, 1500);
+}
+
 export function creditsButton(map) {
   const C = L.Control.extend({
     options: { position: 'bottomright' },

@@ -1,7 +1,7 @@
 // A tilted 3D map for replays (buildings stand up, the camera can follow the car), built on MapLibre.
 // It mirrors what the flat Leaflet replay map shows: coloured lines, pins and moving dots.
 import { loadMapLibre } from './livemap.js';
-import { loadStyle, styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, RASTER_STYLE } from './basemap.js';
+import { loadStyle, styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, RASTER_STYLE, foldCredits } from './basemap.js';
 import { bearing } from './analysis.js';
 import { addTerrain } from './terrain.js';
 
@@ -41,6 +41,7 @@ export class Map3D {
       container: el, style: this.vector ? style : RASTER_STYLE, center: [100.5018, 13.7563], zoom: 12, pitch: 66,
       attributionControl: { compact: true }, maxPitch: 85,
     });
+    foldCredits(this.map);
     this.lines = 0;
     el.__map3d = this;
     this.cam = 'heli';
