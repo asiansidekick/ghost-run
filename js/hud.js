@@ -47,33 +47,43 @@ export class WindscreenHud {
         <div class="wh-ghost"><div class="wh-gap"><b></b><span></span></div><div class="wh-bar"><i class="wh-track"></i><i class="wh-me"></i><i class="wh-gh">${GHOST_SVG}</i></div></div>
         <div class="wh-info"></div>
       </div>
+      <div class="wh-quick" hidden>
+        <label class="wh-row"><span>Keystone</span><input type="range" class="wh-key" min="-40" max="40" step="1"><em class="wh-keyv"></em></label>
+        <label class="wh-row"><span>Brightness</span><input type="range" class="wh-bri" min="15" max="100" step="5"><em class="wh-briv"></em></label>
+        <div class="wh-row wh-btns"><button class="wh-more">⚙ More</button><button class="wh-exit">Exit HUD</button></div>
+      </div>
       <div class="wh-ctl" hidden>
         <div class="wh-row"><span>Mirror</span><div class="wh-seg">${MIRRORS.map(([k, l]) => `<button data-m="${k}">${l}</button>`).join('')}</div></div>
-        <label class="wh-row"><span>Keystone</span><input type="range" class="wh-key" min="-40" max="40" step="1"><em class="wh-keyv"></em></label>
         <label class="wh-row"><span>Stretch</span><input type="range" class="wh-str" min="100" max="220" step="5"><em class="wh-strv"></em></label>
-        <div class="wh-row wh-btns"><button class="wh-dim">Dim</button><button class="wh-reset">Reset</button><button class="wh-exit">Exit HUD</button></div>
-        <p class="wh-tip">Lay the phone flat on the dash under the windscreen, screen up, its top towards you (or pick ↕ if the top faces the glass). Turn brightness right up. Use Keystone if one end of the reflection looks wider than the other, and Stretch if it looks squashed.</p>
+        <div class="wh-row wh-btns"><button class="wh-reset">Reset shape</button><button class="wh-exit">Exit HUD</button></div>
+        <p class="wh-tip">Lay the phone flat on the dash under the windscreen, screen up, its top towards you (or pick ↕ if the top faces the glass). Turn the phone's brightness right up; the HUD's Brightness slider only dims it. Use Keystone if one end of the reflection looks wider than the other, and Stretch if it looks squashed.</p>
       </div>
-      <div class="wh-hint">Tap for HUD settings</div>`;
+      <div class="wh-hint">Tap to adjust</div>`;
     parent.appendChild(el);
     this.$ = s => el.querySelector(s);
     this.cur = {};
     this.prevSign = 0; this.flashUntil = 0;
 
     const s = store.settings();
-    this.cfg = { mirror: s.hudMirror || 'h', key: s.hudKey ?? 0, stretch: s.hudStretch ?? 100, dim: !!s.hudDim };
-    const ctl = this.$('.wh-ctl');
-    let hideT = null;
-    const showCtl = () => { ctl.hidden = false; clearTimeout(hideT); hideT = setTimeout(() => { ctl.hidden = true; }, 8000); };
-    this.$('.wh-face').addEventListener('click', () => { if (ctl.hidden) showCtl(); else ctl.hidden = true; });
-    ctl.addEventListener('pointerdown', showCtl);
-    ctl.addEventListener('input', showCtl);
+    this.cfg = { mirror: s.hudMirror || 'h', key: s.hudKey ?? 0, stretch: s.hudStretch ?? 100, bright: s.hudBright ?? (s.hudDim ? 50 : 100) };
+    // tap: keystone and brightness sliders drop in at the top, and go again 3 s after the last touch;
+    // the rest (mirror, stretch, exit) is one tap further, under More
+    const quick = this.$('.wh-quick'), ctl = this.$('.wh-ctl');
+    let qT = null, cT = null;
+    const showQuick = () => { quick.hidden = false; clearTimeout(qT); qT = setTimeout(() => { quick.hidden = true; }, 3000); };
+    const showCtl = () => { ctl.hidden = false; clearTimeout(cT); cT = setTimeout(() => { ctl.hidden = true; }, 8000); };
+    this.$('.wh-face').addEventListener('click', () => {
+      if (!ctl.hidden) { ctl.hidden = true; return; }
+      if (quick.hidden) showQuick(); else { clearTimeout(qT); quick.hidden = true; }
+    });
+    ['pointerdown', 'pointermove', 'input'].forEach(ev => { quick.addEventListener(ev, showQuick); ctl.addEventListener(ev, showCtl); });
+    this.$('.wh-more').onclick = () => { clearTimeout(qT); quick.hidden = true; showCtl(); };
     ctl.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { this.cfg.mirror = b.dataset.m; this.apply(); });
     this.$('.wh-key').oninput = e => { this.cfg.key = +e.target.value; this.apply(); };
+    this.$('.wh-bri').oninput = e => { this.cfg.bright = +e.target.value; this.apply(); };
     this.$('.wh-str').oninput = e => { this.cfg.stretch = +e.target.value; this.apply(); };
-    this.$('.wh-dim').onclick = () => { this.cfg.dim = !this.cfg.dim; this.apply(); };
     this.$('.wh-reset').onclick = () => { this.cfg = { ...this.cfg, key: 0, stretch: 100 }; this.apply(); };
-    this.$('.wh-exit').onclick = () => opts.onExit();
+    this.el.querySelectorAll('.wh-exit').forEach(b => b.onclick = () => opts.onExit());
     this.onResize = () => this.apply(false);
     window.addEventListener('resize', this.onResize);
     setTimeout(() => this.$('.wh-hint')?.classList.add('gone'), 4000);
@@ -81,8 +91,8 @@ export class WindscreenHud {
   }
 
   apply(save = true) {
-    const { mirror, key, stretch, dim } = this.cfg;
-    if (save) store.saveSettings({ ...store.settings(), hudMirror: mirror, hudKey: key, hudStretch: stretch, hudDim: dim });
+    const { mirror, key, stretch, bright } = this.cfg;
+    if (save) store.saveSettings({ ...store.settings(), hudMirror: mirror, hudKey: key, hudStretch: stretch, hudBright: bright });
     const face = this.$('.wh-face');
     // perspective tilt makes one end wider (keystone): measure the warped face, then shrink and
     // re-centre it so the wide end still fits on the screen
@@ -93,11 +103,11 @@ export class WindscreenHud {
     const fit = Math.min(1, box.width / r.width, box.height / r.height);
     const dx = (box.left + box.width / 2) - (r.left + r.width / 2), dy = (box.top + box.height / 2) - (r.top + r.height / 2);
     face.style.transform = `scale(${mx}, ${my}) translate(${dx * fit}px, ${dy * fit}px) scale(${fit}) ${warp}`;
-    face.classList.toggle('dim', dim);
+    face.style.opacity = bright / 100;
     this.el.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === mirror));
     this.$('.wh-key').value = key; this.$('.wh-keyv').textContent = (key > 0 ? '+' : '') + key + '°';
     this.$('.wh-str').value = stretch; this.$('.wh-strv').textContent = (stretch / 100).toFixed(2) + '×';
-    this.$('.wh-dim').classList.toggle('on', dim);
+    this.$('.wh-bri').value = bright; this.$('.wh-briv').textContent = bright + '%';
   }
 
   set(sel, prop, v) {
