@@ -803,11 +803,12 @@ function renderDrive(drive, { own, save }) {
   // replay (20× real time to start); the dot glides between GPS fixes and leaves a trail
   let playing = false, raf = null, rate = 20, gSoft = null;
   $('#rspeed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
-  const stopPlay = () => { playing = false; cancelAnimationFrame(raf); $('#play').textContent = '▶'; dotEls().forEach(d => d.classList.remove('moving')); };
+  const ctl = autoHideControls($('.map-box'));
+  const stopPlay = () => { playing = false; cancelAnimationFrame(raf); $('#play').textContent = '▶'; dotEls().forEach(d => d.classList.remove('moving')); ctl.playing(false); };
   $('#play').onclick = () => {
     if (playing) return stopPlay();
     if (idx >= A.pts.length - 1) setIdx(0);
-    playing = true;
+    playing = true; ctl.playing(true);
     $('#play').textContent = '❚❚';
     dotEls().forEach(d => d.classList.add('moving'));
     let simT = A.pts[idx].t, lastFrame = performance.now();
@@ -901,7 +902,7 @@ function renderDrive(drive, { own, save }) {
   }
   const viewReady = webglOk() ? setView(viewMode) : (viewMode = '2d', null);
   if (own && autoPlay === drive.id) { autoPlay = null; Promise.resolve(viewReady).then(() => { if (document.body.contains($('#play')) && !playing) $('#play').click(); }); }
-  mapHint($('.map-box'), matchMedia('(pointer: coarse)').matches ? undefined : 'Scroll to zoom · right-drag to turn and tilt');
+  mapHint($('.map-box'), matchMedia('(pointer: coarse)').matches ? '🤏 Pinch to zoom · tap the map for buttons' : 'Scroll to zoom · click the map for buttons');
   cleanup = () => { stopPlay(); window.removeEventListener('resize', onResize); dropMap(map); if (m3) { m3.remove(); m3 = null; } };
 
   // other drives on the same route: yours, and friends' drives you've saved
@@ -949,16 +950,18 @@ function lateralG(pts) {
   return out;
 }
 const hudHTML = ({ limits, gmeter, gap }) => `<div class="ov">
-  <div class="ov-spd"><span class="lbl">Speed</span><b id="ovSpd">0</b><span class="lbl" id="ovUnit">km/h</span></div>
+  <div class="ov-spd"><span class="lbl" id="ovSpdL">Speed</span><b id="ovSpd">0</b><span class="lbl" id="ovUnit">km/h</span></div>
   ${limits ? '<div class="ov-lim" id="ovLim" hidden></div>' : ''}
   ${gap ? '<div class="ov-gap" id="ovGap" hidden><span class="lbl" id="ovGapL">vs</span><b id="ovGapV"></b></div>' : ''}
   ${gmeter ? `<div class="ov-g"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34"/><circle cx="40" cy="40" r="17"/><line x1="6" y1="40" x2="74" y2="40"/><line x1="40" y1="6" x2="40" y2="74"/><circle class="ov-gdot" id="ovGdot" cx="40" cy="40" r="5"/></svg><span id="ovGv">0.00 g</span></div>` : ''}
 </div>`;
-function setHud(root, { v, unit, limit, over, g, lat, gap, gapName }) {
+function setHud(root, { v, unit, limit, over, g, lat, gap, gapName, done }) {
   const q = id => root.querySelector('#' + id);
   const s = q('ovSpd');
   if (!s) return;
   s.textContent = v;
+  q('ovSpdL').textContent = done ? 'Finished' : 'Speed';
+  root.querySelector('.ov').classList.toggle('done', !!done);
   if (unit) q('ovUnit').textContent = unit;
   root.querySelector('.ov').classList.toggle('over', !!over);
   const L = q('ovLim');
@@ -979,6 +982,23 @@ function setHud(root, { v, unit, limit, over, g, lat, gap, gapName }) {
     D.setAttribute('cx', (40 + x).toFixed(1)); D.setAttribute('cy', (40 + y).toFixed(1));
     q('ovGv').textContent = Math.hypot(g, lat || 0).toFixed(2) + ' g';
   }
+}
+
+// Map buttons get out of the way while a replay plays: they fade after a couple of seconds and come
+// back with a tap on the map (tap again to hide) or when the replay pauses.
+function autoHideControls(wrap) {
+  let t = 0, on = false;
+  const hide = () => {
+    wrap.classList.add('ctl-off');
+    // map credits fold down to their (i) button
+    wrap.querySelectorAll('.maplibregl-compact-show').forEach(x => x.classList.remove('maplibregl-compact-show'));
+  };
+  const show = () => { wrap.classList.remove('ctl-off'); clearTimeout(t); if (on) t = setTimeout(hide, 2500); };
+  wrap.addEventListener('click', e => {
+    if (e.target.closest('button, a, input')) return show();
+    if (wrap.classList.contains('ctl-off')) show(); else if (on) { clearTimeout(t); hide(); }
+  });
+  return { playing(p) { on = p; show(); }, stop() { clearTimeout(t); } };
 }
 
 // A short hint over a map on how to move it; fades after a few seconds or at the first touch.
@@ -1091,6 +1111,9 @@ function renderRace(group, fromHash) {
       <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name">${esc(e.label)}</span>
       <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>`;
   $('#back').onclick = () => { if (fromHash) history.back(); else route(); };
+  // full-screen replay: no tab bar over the map
+  document.body.dataset.view = 'race';
+  const ctl = autoHideControls($('.race-wrap'));
   const map = newMap($('#map'), { zoomSnap: 0 });
   const lines = [];
   if (group.sameRoute === false) {
@@ -1151,6 +1174,9 @@ function renderRace(group, fromHash) {
     const live = dots.map(({ e }) => positionAt(e, t)).filter(p => !p.done);
     const pts = (live.length ? live : dots.map(({ e }) => positionAt(e, t))).map(p => [p.la, p.lo]);
     if (!pts.length) return;
+    // pinched in: the camera stays on you and lets the others drop off screen (Show everyone brings them back)
+    const zoomedIn = (m3 ? m3.zoomBias : bias2d) > 0.3;
+    const myP = positionAt(refE, t), mine = [myP.la, myP.lo];
     if (m3) {
       // also frame where they'll be in a moment, so the camera leads rather than lags
       // (a couple of seconds of race time, not more: at fast replay speeds a long look-ahead zoomed the camera far out)
@@ -1158,8 +1184,9 @@ function renderRace(group, fromHash) {
       // face the way the leader is going
       const lead = dots.map(({ e }) => ({ e, p: positionAt(e, t) })).filter(x => !x.p.done).sort((a, b) => b.p.prog - a.p.prog)[0];
       let hd = null;
-      if (lead) { const q = positionAt(lead.e, Math.max(0, t - 4000)); if (q.la !== lead.p.la || q.lo !== lead.p.lo) hd = bearing(q.la, q.lo, lead.p.la, lead.p.lo); }
-      if (force) { m3.resetTrack(); m3.fit(pts, { padding: 60, duration: 600 }); } else m3.track([...pts, ...ahead], 60, hd, pts);
+      const who = zoomedIn ? { e: refE, p: myP } : lead;
+      if (who) { const q = positionAt(who.e, Math.max(0, t - 4000)); if (q.la !== who.p.la || q.lo !== who.p.lo) hd = bearing(q.la, q.lo, who.p.la, who.p.lo); }
+      if (force) { m3.resetTrack(); m3.fit(pts, { padding: 60, duration: 600 }); } else m3.track([...pts, ...ahead], 60, hd, zoomedIn ? [mine] : pts, zoomedIn ? mine : null);
       return;
     }
     // flat map: the same gliding camera (fractional zoom), instead of jumps every few seconds
@@ -1170,10 +1197,10 @@ function renderRace(group, fromHash) {
       const ahead = dots.map(({ e }) => positionAt(e, Math.min(maxMs, t + Math.min(rate * 700, 2500)))).filter(p => !p.done).map(p => [p.la, p.lo]);
       const bb = L.latLngBounds([...pts, ...ahead]);
       let tz = Math.min(19, map.getBoundsZoom(bb, false, L.point(80, 100)) + bias2d);
-      const z = map.getZoom(), c = map.getCenter(), tc = bb.getCenter();
-      // everyone stays on screen, even when pinched in
+      const z = map.getZoom(), c = map.getCenter(), tc = zoomedIn ? L.latLng(mine) : bb.getCenter();
+      // everyone stays on screen (just you, when pinched in)
       const inner = map.getBounds().pad(-0.06);
-      if (pts.some(p => !inner.contains(p))) tz = Math.min(tz, z - 0.25);
+      if ((zoomedIn ? [mine] : pts).some(p => !inner.contains(p))) tz = Math.min(tz, z - 0.25);
       const kz = ease(tz < z ? 0.35 : 1.4), kc = ease(0.3);
       map.setView([c.lat + (tc.lat - c.lat) * kc, c.lng + (tc.lng - c.lng) * kc], z + (tz - z) * kz, { animate: false });
       return;
@@ -1221,7 +1248,7 @@ function renderRace(group, fromHash) {
         gap = me.p.done && riv.p.done ? me.e.ms - riv.e.ms : timeAtProg(me.e, d) - timeAtProg(riv.e, d);
         gapName = (riv.e.label || '').split(/[ ,]/)[0] || 'ghost';
       }
-      setHud($('.race-wrap'), { v: me.p.done ? '🏁' : rs(me.p.v).n, unit: rs(me.p.v).u, limit: ra.limits && !me.p.done ? me.p.limit : null, over: me.p.over && !me.p.done, g: ra.pace ? null : (me.p.done ? 0 : refE.gSoft || 0), lat: me.p.done ? 0 : refE.latSoft, gap, gapName });
+      setHud($('.race-wrap'), { done: me.p.done, v: me.p.done ? 0 : rs(me.p.v).n, unit: rs(me.p.v).u, limit: ra.limits && !me.p.done ? me.p.limit : null, over: me.p.over && !me.p.done, g: ra.pace ? null : (me.p.done ? 0 : refE.gSoft || 0), lat: me.p.done ? 0 : refE.latSoft, gap, gapName });
     }
     if (group.sameRoute !== false) rows.sort((a, b) => (b.p.done - a.p.done) || (a.p.done ? a.e.ms - b.e.ms : b.p.prog - a.p.prog));
     const lead = rows[0];
@@ -1234,11 +1261,11 @@ function renderRace(group, fromHash) {
         <div class="gbar mini"><div class="gb-track"><i class="gb-mid"></i><div class="${gFillClass(e.gSoft || 0)}" style="${gFillStyle(p.done ? 0 : e.gSoft || 0)}"></div></div></div>
       </div>`).join('');
   };
-  const stop = () => { playing = false; cancelAnimationFrame(raf); $('#play').textContent = '▶'; };
+  const stop = () => { playing = false; cancelAnimationFrame(raf); $('#play').textContent = '▶'; ctl.playing(false); };
   $('#play').onclick = () => {
     if (playing) return stop();
     if (t >= maxMs) t = 0;
-    playing = true; $('#play').textContent = '❚❚';
+    playing = true; $('#play').textContent = '❚❚'; ctl.playing(true);
     let last = performance.now();
     const frameFn = now => {
       if (!playing) return;
@@ -1254,8 +1281,8 @@ function renderRace(group, fromHash) {
   $('#speed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
   draw();
   if (webglOk() && store.settings().raceView !== '2d') set3D(true);
-  mapHint($('.race-wrap'), matchMedia('(pointer: coarse)').matches ? undefined : 'Scroll to zoom · right-drag to turn and tilt');
-  cleanup = () => { stop(); dropMap(map); if (m3) { m3.remove(); m3 = null; } };
+  mapHint($('.race-wrap'), matchMedia('(pointer: coarse)').matches ? '🤏 Pinch to zoom · tap the map for buttons' : 'Scroll to zoom · click the map for buttons');
+  cleanup = () => { stop(); ctl.stop(); dropMap(map); if (m3) { m3.remove(); m3 = null; } };
 }
 
 const RATES = [1, 5, 10, 20, 60];
