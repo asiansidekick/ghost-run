@@ -16,10 +16,12 @@ import { addBasemap, loadStyle, creditsButton } from './basemap.js';
 import { open3D, pinchZoom } from './map3d.js';
 import { plan3D, flatPlanMap } from './planmap.js';
 import { profile, elevChart, gradeLines } from './elevation.js';
+import { WindscreenHud } from './hud.js';
+import { LiveLimit, isOver } from './livelimit.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 1:25 AM (v43)';
+export const APP_VERSION = '30 Nov 2026, 1:45 AM (v44)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -259,6 +261,7 @@ async function homeView() {
 let pendingGuide = null;
 let autoPlay = null; // a drive to start replaying as soon as its page opens
 let lastReroute = 0;
+let hudOpen = false; // the windscreen HUD stays up across re-renders (a new route) while recording
 const voice = new Voice();
 const turnsCache = new WeakMap();
 function getTurns(guide) {
@@ -332,6 +335,7 @@ function recordView() {
         <div id="lmap" class="live-map"></div>
         <button class="btn small ghost recenter" id="recenter" hidden>Re-centre</button>
         <button class="btn small ghost mapmode-btn" id="mapmode" aria-label="Switch map view"></button>
+        <button class="btn small ghost hud-open-btn" id="hudbtn" aria-label="Windscreen HUD">HUD</button>
         ${g ? `<div class="turn-banner" id="tb"><span class="tb-arrow">…</span><span class="tb-text">Working out the turns…</span></div>
         <button class="btn small ghost voice-btn" id="voice" aria-label="Voice on or off"></button>
         <div class="ghost-edge" id="ge" hidden><i class="ge-arrow"></i>${GHOST_SVG}<b id="geT"></b></div>` : ''}
@@ -370,9 +374,20 @@ function recordView() {
     vb.onclick = () => { voice.on = !voice.on; store.saveSettings({ ...store.settings(), voiceOn: voice.on }); showVoice(); if (voice.on) voice.say('Voice on'); };
   }
   let lastCount = -1;
+  const actNow = ACTIVITIES[recorder.activity] || ACTIVITIES.drive;
+  const liveLimit = actNow.limits ? new LiveLimit(g) : null;
+  let limitNow = null, hud = null;
+  const openHud = () => {
+    if (hud) return;
+    hudOpen = true;
+    hud = new WindscreenHud(document.body, { guide: !!g, ghost: ghostOn, onExit: closeHud, say: t => { if (voice.on) voice.say(t); } });
+    upd();
+  };
+  const closeHud = () => { hudOpen = false; if (hud) { hud.remove(); hud = null; } };
+  $('#hudbtn').onclick = openHud;
   const upd = () => {
     if (!recorder.active) return;
-    const sp = speedFor(ACTIVITIES[recorder.activity] || ACTIVITIES.drive, recorder.speedKmh);
+    const sp = speedFor(actNow, recorder.speedKmh);
     $('#lv').textContent = sp.n; $('#lvu').textContent = sp.u;
     $('#ld').textContent = fmtKm(recorder.distance);
     $('#ls').textContent = recorder.error || (recorder.count ? `Recording · GPS ±${Math.round(recorder.accuracy ?? 0)} m` : 'Waiting for GPS…');
@@ -385,7 +400,9 @@ function recordView() {
       lastCount = recorder.count;
       const ll = [recorder.last.la, recorder.last.lo];
       if (recorder.speedKmh > 4) map.updateHeading(recorder.gpsHeading, recorder.track);
-      const overNow = false;
+      if (liveLimit) { const l = liveLimit.at(recorder.track, recorder.guideState); limitNow = l ? l.kmh : null; }
+      const overNow = liveLimit ? isOver(recorder.speedKmh, limitNow) : false;
+      $('.live-speed-sm').classList.toggle('over', overNow);
       map.setMe(ll, speedFor(ACTIVITIES[recorder.activity] || ACTIVITIES.drive, recorder.speedKmh).n, overNow);
       map.setTrail(recorder.track);
       if (follow) map.follow(ll, g ? lookAhead() : null);
@@ -425,7 +442,27 @@ function recordView() {
       const tint = st && st.started && st.off ? ' behind' : st && st.started && st.deltaS != null && Math.abs(st.deltaS) >= 1 ? (st.deltaS < 0 ? ' ahead' : ' behind') : '';
       $('#gh').className = 'guide-hud big' + tint;
     }
+    if (hud) updHud(sp);
   };
+  function updHud(sp) {
+    const st = g ? recorder.guideState : null;
+    const over = liveLimit ? isOver(recorder.speedKmh, limitNow) : false;
+    let nav = null, ghost = null;
+    if (g) {
+      const nt = nextTurn();
+      if (!st || !st.started) {
+        const me = recorder.last, hd = recorder.gpsHeading;
+        nav = { kind: 'start', dist: st && st.distToStart != null ? fmtKm(st.distToStart) : '', deg: me && hd != null ? bearing(me.la, me.lo, g.points[0].la, g.points[0].lo) - hd : null };
+      } else if (st.off) nav = { kind: 'off', road: g.plan ? 'Finding a new route…' : `${fmtKm(st.offBy)} from the line` };
+      else if (st.finished) nav = { kind: 'done' };
+      else if (nt) nav = { kind: 'turn', turn: nt.turn, dist: roundDist(nt.dist), road: nt.turn.text, soon: nt.dist < 150 };
+      else nav = { kind: 'wait', road: turns ? '' : 'Working out the turns…' };
+      if (ghostOn) ghost = st && st.started ? { deltaS: st.deltaS, finished: st.finished } : { waiting: true };
+    }
+    const bits = [fmtClock(Date.now() - (recorder.startedAt || Date.now())), fmtKm(recorder.distance)];
+    if (st && st.started && !st.finished) bits.push(`${fmtKm(st.remaining)} to go`);
+    hud.update({ speed: sp.n, unit: sp.u, limit: liveLimit ? limitNow : null, over, nav, ghost, info: bits.map(esc).join(' · ') });
+  }
   // planned routes: expected time left, scaled from the directions service's estimate
   function eta(st) {
     const tr = recorder.tracker;
@@ -489,6 +526,8 @@ function recordView() {
     const tr = recorder.tracker;
     if (!tr || !recorder.last || recorder.lastFixAt == null) return;
     const gp = tr.ghostAt(recorder.last.t + (Date.now() - recorder.lastFixAt));
+    const st = recorder.guideState;
+    if (hud) hud.setGhostGap(gp && st && st.started ? gp.prog - tr.cum[st.idx] : null);
     if (!gp) { $('#ge').hidden = true; return; }
     const ll = [gp.la, gp.lo];
     map.setGhost(ll, gp.done ? 'Ghost 🏁' : 'Ghost');
@@ -509,7 +548,7 @@ function recordView() {
   // map buttons (voice, 3D / north up) fade after a moment; a tap on the map brings them back
   const ctlLive = g ? autoHideControls($('.live-map-wrap')) : null;
   if (ctlLive) ctlLive.playing(true);
-  const tick = setInterval(() => { if (recorder.startedAt) $('#lt').textContent = fmtClock(Date.now() - recorder.startedAt); }, 1000);
+  const tick = setInterval(() => { if (recorder.startedAt) $('#lt').textContent = fmtClock(Date.now() - recorder.startedAt); if (hud) upd(); }, 1000);
   recorder.addEventListener('update', upd);
   upd();
   // hold-to-stop so a brush against the screen doesn't end the drive
@@ -528,7 +567,8 @@ function recordView() {
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
   btn.addEventListener('contextmenu', e => e.preventDefault());
-  cleanup = () => { clearInterval(tick); clearInterval(ghostTick); if (ctlLive) ctlLive.stop(); recorder.removeEventListener('update', upd); map.remove(); };
+  if (hudOpen) openHud();
+  cleanup = () => { const keep = hudOpen; closeHud(); hudOpen = keep && recorder.active; clearInterval(tick); clearInterval(ghostTick); if (ctlLive) ctlLive.stop(); recorder.removeEventListener('update', upd); map.remove(); };
 }
 
 // A single drive from a GPX or CSV file (ours or another logger's). Returns null for anything else.
