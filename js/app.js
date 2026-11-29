@@ -21,7 +21,7 @@ import { LiveLimit, isOver } from './livelimit.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 2:20 AM (v46)';
+export const APP_VERSION = '30 Nov 2026, 2:30 AM (v47)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
