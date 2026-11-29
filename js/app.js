@@ -1184,7 +1184,8 @@ function renderRace(group, fromHash) {
       : `Everyone starts together at the start of the shared stretch (${fmtKm(group.stretchM)}). Drives were made at different times, so traffic and lights differ.`}</p>
     <section class="card"><ol class="cmp-list">${entries.map((e, k) => `
       <li><span class="cmp-pos" style="background:${e.color}">${k + 1}</span><span class="cmp-name"><input class="tag-input" data-k="${k}" value="${esc(e.drive.name || '')}" placeholder="${esc(tagText({ ...e.drive, name: '' }))}" aria-label="Name for this drive"><em>${esc(e.label)}</em></span>
-      <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>`;
+      <span class="cmp-time">${fmtClock(e.ms)}</span><span class="cmp-red">${e.redCount ? `<span class="tag red">${e.redCount} red</span>` : '<span class="tag green">clean</span>'}</span></li>`).join('')}</ol></section>
+    ${timesTable(entries)}`;
   $('#back').onclick = () => { if (fromHash) history.back(); else route(); };
   // full-screen replay: no tab bar over the map
   document.body.dataset.view = 'race';
@@ -1219,6 +1220,7 @@ function renderRace(group, fromHash) {
     const txt = tagText(d.e.drive);
     for (const el of [d.m.getElement(), d.m3?.getElement()]) el?.querySelectorAll('.tag em').forEach(x => { x.textContent = txt; });
     d.html = d.html.replace(/<span class="tag">.*?<\/span>/, tagHTML(d.e.drive));
+    const tc = view.querySelector('.times-card'); if (tc) tc.outerHTML = timesTable(entries);
     if (d.e.drive.id && await store.getDrive(d.e.drive.id)) { await store.putDrive(d.e.drive); toast('Name saved.'); }
   });
   const firstNames = entries.map(e => e.label.split(',')[0]);
@@ -1367,6 +1369,24 @@ function renderRace(group, fromHash) {
   if (webglOk() && store.settings().raceView !== '2d') set3D(true);
   mapHint($('.race-wrap'), matchMedia('(pointer: coarse)').matches ? '🤏 Pinch to zoom · tap the map for buttons' : 'Scroll to zoom · click the map for buttons');
   cleanup = () => { stop(); ctl.stop(); dropMap(map); if (m3) { m3.remove(); m3 = null; } };
+}
+
+// Moving time over the part being raced (the same rule as a drive's own stats: any stretch where
+// you were going faster than a crawl), so time stuck at lights and in traffic can be set aside.
+function movingMs(e) {
+  const P = e.A.pts;
+  let ms = 0;
+  for (let i = e.i0 + 1; i <= e.i1; i++) if (!P[i].gapBefore && (P[i].v > 2 || P[i - 1].v > 2)) ms += P[i].t - P[i - 1].t;
+  return ms;
+}
+function timesTable(entries) {
+  const rows = entries.map(e => ({ e, mv: movingMs(e) })).map(r => ({ ...r, st: Math.max(0, r.e.ms - r.mv) })).sort((a, b) => a.mv - b.mv);
+  const best = rows[0].mv;
+  return `<section class="card times-card"><h2 class="section-title">Moving time</h2>
+    <p class="muted small">Time actually on the move, leaving out stops at lights and in traffic.</p>
+    <table class="tbl times-tbl"><thead><tr><th></th><th>Total</th><th>Moving</th><th>Stopped</th><th></th></tr></thead><tbody>${rows.map(({ e, mv, st }, k) => `
+      <tr><td><span class="t-dot" style="background:${e.color}"></span>${esc(tagText(e.drive))}</td><td>${fmtClock(e.ms)}</td><td class="t-mv">${fmtClock(mv)}</td><td>${fmtClock(st)}</td>
+      <td class="${k ? 't-behind' : 't-best'}">${k ? '+' + fmtClock(mv - best) : 'best'}</td></tr>`).join('')}</tbody></table></section>`;
 }
 
 const RATES = [1, 5, 10, 20, 60];

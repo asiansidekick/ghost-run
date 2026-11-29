@@ -761,3 +761,13 @@ body:has(.live-map-mode) .view { flex: 1; min-height: 0; width: 100%; display: f
 body:has(.live-map-mode) .live-map-mode { flex: 1; min-height: 0; }
 body:has(.live-map-mode) .live-map-wrap { min-height: 120px; }
 @media (orientation: landscape) and (max-height: 540px) { body:has(.live-map-mode) .live-map-mode { min-height: 0; } }
+
+/* race: moving time table */
+.times-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.times-tbl th { font: 500 0.62rem var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); text-align: right; padding: 4px 4px; }
+.times-tbl td { font-family: var(--mono); text-align: right; padding: 7px 4px; border-bottom: 1px solid rgba(0, 240, 255, 0.1); white-space: nowrap; }
+.times-tbl td:first-child, .times-tbl th:first-child { text-align: left; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+.times-tbl .t-mv { color: var(--accent); font-weight: 700; }
+.times-tbl .t-best { color: var(--green); font-weight: 700; }
+.times-tbl .t-behind { color: var(--red); }
+.t-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
