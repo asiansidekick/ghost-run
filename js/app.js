@@ -19,7 +19,7 @@ import { profile, elevChart, gradeLines } from './elevation.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 2:00 AM (v42)';
+export const APP_VERSION = '30 Nov 2026, 1:25 AM (v43)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -524,7 +524,7 @@ function recordView() {
       btn.disabled = true; $('.hold-label').textContent = 'Saving…';
       const id = await recorder.stop();
       location.hash = '#/drive/' + id;
-    }, 1000);
+    }, 500);
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, cancel));
   btn.addEventListener('contextmenu', e => e.preventDefault());
