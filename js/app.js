@@ -21,7 +21,7 @@ import { LiveLimit, isOver } from './livelimit.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '30 Nov 2026, 2:50 AM (v49)';
+export const APP_VERSION = '30 Nov 2026, 4:45 PM (v50)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -705,7 +705,7 @@ function renderDrive(drive, { own, save }) {
       <button class="btn small" id="play" aria-label="Play replay">▶</button>
       <input type="range" id="scrub" min="0" max="${A.pts.length - 1}" value="0" aria-label="Replay position">
       <button class="btn small ghost" id="rspeed" aria-label="Replay speed">20×</button>
-      ${skipBtn(store.settings().skipStops)}
+      ${skipBtn(skipOn())}
     </div>
     <div class="readout" id="readout"></div>
     <div class="legend">${act.limits ? '<span><i class="sw blue"></i>Under the limit</span><span><i class="sw red"></i>Over the limit</span>' : `<span><i class="sw blue"></i>Your ${esc(act.noun)}</span>`}<span><i class="sw gap"></i>Recording gap</span>${motor ? '<span><i class="dot orange"></i>Hard braking or acceleration</span>' : ''}</div>
@@ -883,10 +883,10 @@ function renderDrive(drive, { own, save }) {
   let playing = false, raf = null, rate = 20, gSoft = null;
   $('#rspeed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
   // playback clock: real time, or moving time only when stops are skipped
-  let T = store.settings().skipStops ? movingTimes(A.pts) : A.pts.map(p => p.t);
+  let T = skipOn() ? movingTimes(A.pts) : A.pts.map(p => p.t);
   const toggleSkip = () => {
-    const on = !store.settings().skipStops;
-    store.saveSettings({ ...store.settings(), skipStops: on });
+    const on = !skipOn();
+    store.saveSettings({ ...store.settings(), movingOnly: on });
     T = on ? movingTimes(A.pts) : A.pts.map(p => p.t);
     $('#skip').outerHTML = skipBtn(on);
     $('#skip').onclick = toggleSkip;
@@ -1169,7 +1169,7 @@ async function raceFromStore(id) {
 function renderRace(group, fromHash) {
   if (!fromHash && cleanup) { try { cleanup(); } catch {} cleanup = null; }
   // "skip stops": everyone races on moving time only
-  const skip = !!store.settings().skipStops;
+  const skip = skipOn();
   const entries = group.entries.slice(0, RACE_COLORS.length).map(e => {
     if (!skip) return e;
     const T = movingTimes(e.A.pts);
@@ -1388,7 +1388,7 @@ function renderRace(group, fromHash) {
   $('#scrub').oninput = e => { stop(); t = +e.target.value; draw(); };
   $('#speed').onclick = e => { rate = nextRate(rate); e.target.textContent = rate + '×'; };
   $('#skip').onclick = () => {
-    store.saveSettings({ ...store.settings(), skipStops: !skip });
+    store.saveSettings({ ...store.settings(), movingOnly: !skip });
     if (cleanup) { try { cleanup(); } catch {} cleanup = null; }
     renderRace(group, fromHash);
   };
@@ -1406,6 +1406,8 @@ function movingTimes(P) {
   for (let i = 1; i < P.length; i++) T[i] = T[i - 1] + (!P[i].gapBefore && (P[i].v > 2 || P[i - 1].v > 2) ? P[i].t - P[i - 1].t : 0);
   return T;
 }
+// replays play moving time only unless you turn it off
+const skipOn = () => store.settings().movingOnly !== false;
 const skipBtn = on => `<button class="btn small ghost skip-btn${on ? ' on' : ''}" id="skip" aria-pressed="${!!on}" title="Play moving time only">⏭ Skip stops</button>`;
 
 // Moving time over the part being raced (the same rule as a drive's own stats: any stretch where
