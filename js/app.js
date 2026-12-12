@@ -18,10 +18,11 @@ import { plan3D, flatPlanMap } from './planmap.js';
 import { profile, elevChart, gradeLines } from './elevation.js';
 import { WindscreenHud } from './hud.js';
 import { LiveLimit, isOver } from './livelimit.js';
+import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, motionHelp } from './perms.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '12 Dec 2026, 11:00 AM (v51)';
+export const APP_VERSION = '12 Dec 2026, 11:45 AM (v52)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -278,6 +279,47 @@ function followGuide(guide) {
   if (location.hash === '#/record') route(); else location.hash = '#/record';
 }
 
+// Start only shows once location is allowed (and, on iPhone, motion has been answered).
+function renderPerms(box, s, startNow) {
+  const ask = () => {
+    box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+    const a = box.querySelector('#permAsk'); if (a) a.textContent = 'Waiting for your answer…';
+    askPerms().then(r => { if (box.isConnected) renderPerms(box, r, startNow); });
+  };
+  if (s.location === 'unsupported') {
+    box.innerHTML = `<section class="card warn-card perm-card"><h2>No GPS here</h2><p>This browser can't share your location, so it can't record. Open Ghost Run in Safari on iPhone or Chrome on Android.</p></section>`;
+    return;
+  }
+  if (s.location === 'denied') {
+    box.innerHTML = `<section class="card warn-card perm-card">
+        <h2>Location is blocked</h2>
+        <p>Ghost Run needs your location to record. Start appears once it's allowed.</p>
+        <p class="small">${locationHelp()}</p>
+      </section>
+      <button class="btn big perm-btn" id="permAsk">Try again</button>`;
+    box.querySelector('#permAsk').onclick = ask;
+    return;
+  }
+  if (!permsReady(s)) {
+    const checking = s.location === 'unknown' && !box.dataset.shown;
+    box.dataset.shown = '1';
+    box.innerHTML = `<section class="card perm-card">
+        <h2>Allow access first</h2>
+        <ul class="perm-list">
+          <li class="${s.location === 'granted' ? 'ok' : ''}"><b>📍 Location</b><span>Records your route and speed. Needed.</span></li>
+          ${motionAsks() ? `<li class="${s.motion === 'granted' ? 'ok' : ''}"><b>📳 Motion</b><span>Measures acceleration and braking more precisely.</span></li>` : ''}
+        </ul>
+        <p class="muted small">Your browser will ask${motionAsks() ? ' twice' : ''}. Tap <b>Allow</b>. Start appears once that's done.</p>
+      </section>
+      <button class="btn big perm-btn" id="permAsk"${checking ? ' disabled' : ''}>${checking ? 'Checking…' : motionAsks() ? 'Allow location &amp; motion' : 'Allow location'}</button>`;
+    box.querySelector('#permAsk').onclick = ask;
+    return;
+  }
+  box.innerHTML = `${s.motion === 'denied' ? `<section class="card warn-card perm-card small"><p>${motionHelp()}</p></section>` : ''}
+    <button class="btn big start" id="go">Start</button>`;
+  box.querySelector('#go').onclick = startNow;
+}
+
 function recordView() {
   if (!recorder.active) {
     const g = pendingGuide;
@@ -285,10 +327,10 @@ function recordView() {
     if (!ACTIVITIES[act]) act = 'drive';
     const tips = a => a === 'drive' ? `
           <li>Put the phone in a fixed cradle, ideally plugged in to charge.</li>
-          <li>Tap Start while you're parked. Allow location and motion access if asked.</li>
+          <li>Tap Start while you're parked.</li>
           <li>Leave this page open on screen while you drive. The screen stays on and the map follows you.</li>
           <li>Once parked, hold Stop. If you forget, it stops on its own after ${store.settings().autoStopMin} minutes parked.</li>` : `
-          <li>Tap Start where you set off. Allow location access if asked.</li>
+          <li>Tap Start where you set off.</li>
           <li>Keep this page open with the screen on${a === 'ride' ? ', with the phone on a bar mount if you can' : a === 'boat' ? ', and the phone somewhere dry' : ''}. Taking a call or switching apps pauses recording.</li>
           <li>Hold Stop when you're done.${ACTIVITIES[a].moveKmh ? ` If you forget, it stops on its own after ${store.settings().autoStopMin} minutes standing still.` : ''}</li>
           <li>Off-road is fine: it records wherever the GPS can see the sky, roads or not.</li>`;
@@ -304,7 +346,7 @@ function recordView() {
         <ol class="steps" id="tips">${tips(act)}</ol>
         <p class="muted small" id="tipNote">${act === 'drive' ? "Don't touch the phone while driving. Taking a call or switching apps pauses recording, and the gap shows on the map." : 'Gaps in recording show dashed on the map.'}</p>
       </section>
-      <button class="btn big start" id="go">Start</button>
+      <div id="permBox"></div>
       ${g ? '' : `<a href="#/plan" class="btn ghost plan-btn">🧭 Plan a route first</a>`}`;
     $('#actPick').querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
       act = b.dataset.act;
@@ -314,12 +356,14 @@ function recordView() {
       $('#tipNote').textContent = act === 'drive' ? "Don't touch the phone while driving. Taking a call or switching apps pauses recording, and the gap shows on the map." : 'Gaps in recording show dashed on the map.';
     });
     if ($('#nofollow')) $('#nofollow').onclick = () => { pendingGuide = null; recordView(); };
-    $('#go').onclick = () => {
+    const startNow = () => {
       if (pendingGuide) voice.unlock();
       recorder.start(null, pendingGuide, act); pendingGuide = null;
       if (webglOk()) Promise.all([loadMapLibre(), loadStyle()]).catch(() => {}).then(() => { if (location.hash === '#/record') recordView(); });
       else recordView();
     };
+    renderPerms($('#permBox'), permState(), startNow);
+    checkPerms().then(s => { if ($('#permBox')) renderPerms($('#permBox'), s, startNow); });
     return;
   }
   const g = recorder.guide;
