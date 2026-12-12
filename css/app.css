@@ -771,3 +771,12 @@ body:has(.live-map-mode) .live-map-wrap { min-height: 120px; }
 .t-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .skip-btn { white-space: nowrap; font-size: 0.72rem; padding-left: 8px; padding-right: 8px; }
 .skip-btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); box-shadow: 0 0 12px rgba(0, 240, 255, 0.5); }
+
+/* Permissions step before Start */
+.perm-card h2 { margin: 0 0 8px; font-size: 1.1rem; }
+.perm-list { list-style: none; padding: 0; margin: 8px 0; }
+.perm-list li { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 10px 34px; margin: 6px 0; position: relative; border: 1px solid var(--border-hi, #263a63); background: rgba(0, 240, 255, 0.04); }
+.perm-list li::before { content: "○"; position: absolute; left: 12px; top: 10px; color: var(--accent); }
+.perm-list li.ok::before { content: "✓"; color: var(--green); text-shadow: 0 0 8px var(--green); }
+.perm-list li span { font-size: 0.88rem; opacity: 0.8; }
+.btn.perm-btn:disabled { opacity: 0.6; }
