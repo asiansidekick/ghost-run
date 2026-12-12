@@ -64,7 +64,7 @@ export class LiveMap {
     for (const ev of ['dragstart', 'rotatestart', 'pitchstart']) this.map.on(ev, e => { if (e.originalEvent && this.onUserMove) this.onUserMove(); });
     // a pinch (or mouse wheel) only zooms: the sat-nav keeps following, at the new distance
     this.zoomBias = 0;
-    this.map.on('zoom', e => { if (!e.originalEvent) return; this.userZoom = true; if (this.mode === 'pov') this.zoomBias = Math.max(-5, Math.min(2.5, this.map.getZoom() - 17.6)); });
+    this.map.on('zoom', e => { if (!e.originalEvent) return; this.userZoom = true; if (this.mode === 'pov') { this.zoomBias = Math.max(-5, Math.min(2.5, this.map.getZoom() - 17.6 - (this.gzOff || 0))); this.gz = this.map.getZoom(); } });
     // no camera moves while fingers are on the map, so they don't fight the pinch
     this.touches = 0;
     const tc = e => { this.touches = e.touches.length; if (!this.touches) this.touchEnd = performance.now(); };
@@ -113,6 +113,7 @@ export class LiveMap {
   }
 
   setGhost(ll, label) {
+    this.ghostLL = ll;
     if (!this.ghost) {
       this.ghost = this.marker(GHOST_HTML).setLngLat([ll[1], ll[0]]).addTo(this.map);
     }
@@ -123,18 +124,50 @@ export class LiveMap {
 
   // Move the camera to you. In POV mode the map turns so your direction of travel points up,
   // tilts like a sat-nav and puts you low on the screen so you see the road ahead.
+  // When you're following a ghost, the camera also pulls back (smoothly) just enough to keep it in view.
   follow(ll, ahead) {
     const center = [ll[1], ll[0]];
     if (this.touches || performance.now() - (this.touchEnd || 0) < 300) return;
+    const g = this.ghostLL;
     if (this.mode === 'pov') {
       const h = this.el.clientHeight;
-      this.map.easeTo({ center, bearing: this.heading, pitch: 60, zoom: 17.6 + this.zoomBias, offset: [0, h * 0.2], duration: 900, easing: t => t });
-    } else if (ahead && !this.userZoom) {
-      const b = new maplibregl.LngLatBounds(center, center).extend([ahead[1], ahead[0]]);
-      this.map.fitBounds(b, { padding: { top: 140, bottom: 90, left: 50, right: 90 }, maxZoom: 17, bearing: 0, pitch: 0, duration: 700 });
+      const base = 17.6 + this.zoomBias;
+      const zoom = g ? this.ghostZoom(center, [g[1], g[0]], base, h * 0.2) : base;
+      this.map.easeTo({ center, bearing: this.heading, pitch: 60, zoom, offset: [0, h * 0.2], duration: 900, easing: t => t });
+    } else if ((ahead && !this.userZoom) || (g && !this.onScreen(g, 50))) {
+      const b = new maplibregl.LngLatBounds(center, center);
+      if (ahead && !this.userZoom) b.extend([ahead[1], ahead[0]]);
+      if (g) b.extend([g[1], g[0]]);
+      const maxZoom = this.userZoom ? Math.max(this.map.getZoom(), 12) : 17;
+      this.map.fitBounds(b, { padding: { top: 140, bottom: 90, left: 50, right: 90 }, maxZoom, bearing: 0, pitch: 0, duration: 900 });
     } else {
       this.map.easeTo({ center, bearing: 0, pitch: 0, zoom: this.userZoom ? this.map.getZoom() : Math.max(this.map.getZoom(), 15), duration: 700 });
     }
+  }
+
+  // How far to zoom out (from the usual sat-nav zoom) so the ghost stays on screen with you.
+  // Tries the coming camera on a copy of the map's view, steps out until the ghost fits, then
+  // glides there: out quickly enough to keep the ghost, back in slowly, so the camera stays calm.
+  ghostZoom(me, ghost, base, offY) {
+    const tr = this.map.transform, w = this.el.clientWidth, h = this.el.clientHeight;
+    const M = maplibregl.LngLat, P = maplibregl.Point;
+    const fits = (z, m) => {
+      try {
+        const t = tr.clone();
+        t.bearing = this.heading; t.pitch = 60; t.zoom = z;
+        t.setLocationAtPoint(M.convert(me), new P(w / 2, h / 2 + offY)); // you sit low on the screen, as easeTo's offset puts you
+        const p = t.locationPoint(M.convert(ghost));
+        return p.x > m && p.x < w - m && p.y > Math.max(m + 110, h * 0.22) && p.y < h - m - 30;
+      } catch { return true; }
+    };
+    const fitAt = m => { let z = base; while (z > 12 && !fits(z, m)) z -= 0.25; return z; };
+    const prev = this.gz == null ? base : Math.min(this.gz, base);
+    const out = fitAt(40);
+    let z;
+    if (out < prev) z = Math.max(out, prev - 0.6); // pull back to catch the ghost
+    else { const inn = fitAt(80); z = inn > prev ? Math.min(inn, prev + 0.15) : prev; } // ease back in only with room to spare
+    this.gz = z; this.gzOff = z - base;
+    return z;
   }
 
   // is this spot on screen (with a margin), and which way is "up" on the map
@@ -198,12 +231,14 @@ export class FlatLiveMap {
     const sp = el?.querySelector('.spd'); if (sp) sp.textContent = speedText;
   }
   setGhost(ll, label) {
+    this.ghostLL = ll;
     if (!this.ghost) this.ghost = L.marker(ll, { icon: L.divIcon({ className: 'dot-wrap', html: GHOST_HTML, iconSize: [44, 44], iconAnchor: [22, 22] }), zIndexOffset: 900, interactive: false }).addTo(this.map);
     this.ghost.setLatLng(ll);
     const sp = this.ghost.getElement()?.querySelector('.spd'); if (sp) sp.textContent = label;
   }
   follow(ll, ahead) {
-    if (ahead) this.map.fitBounds(L.latLngBounds([ll, ahead]), { paddingTopLeft: [50, 120], paddingBottomRight: [50, 80], maxZoom: 17 });
+    const g = this.ghostLL;
+    if (ahead || (g && !this.onScreen(g))) this.map.fitBounds(L.latLngBounds([ll, ahead || ll, g || ll]), { paddingTopLeft: [50, 120], paddingBottomRight: [50, 80], maxZoom: 17 });
     else this.map.panTo(ll);
   }
   fitPoints(lls) { this.map.fitBounds(L.latLngBounds(lls), { padding: [40, 40] }); }
