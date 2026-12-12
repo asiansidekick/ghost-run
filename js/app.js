@@ -22,7 +22,7 @@ import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, 
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '12 Dec 2026, 11:30 AM (v51)';
+export const APP_VERSION = '12 Dec 2026, 11:45 AM (v52)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
