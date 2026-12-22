@@ -11,13 +11,19 @@ function db() {
       d.createObjectStore('drives', { keyPath: 'id' });
       d.createObjectStore('chunks', { keyPath: ['d', 'seq'] });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { req.result.onclose = () => { dbp = null; }; resolve(req.result); };
+    req.onerror = () => { dbp = null; reject(req.error); };
   });
   return dbp;
 }
 
+// The phone can drop the database connection while the app is in the background. Every later save would
+// then fail, so on an error open a new connection and try once more (all our writes are safe to repeat).
 function tx(stores, mode, fn) {
+  return tryTx(stores, mode, fn).catch(() => { dbp = null; return tryTx(stores, mode, fn); });
+}
+
+function tryTx(stores, mode, fn) {
   return db().then(d => new Promise((resolve, reject) => {
     const t = d.transaction(stores, mode);
     let result;
@@ -47,6 +53,12 @@ export async function chunkPoints(id) {
   return chunks.flatMap(c => c.points);
 }
 
+// The number the next chunk of a drive should use, so that a continued drive never overwrites saved points.
+export async function nextSeq(id) {
+  const keys = await tx(['chunks'], 'readonly', t => req2p(t.objectStore('chunks').getAllKeys(IDBKeyRange.bound([id, 0], [id, Infinity]))));
+  return keys.reduce((m, k) => Math.max(m, k[1] + 1), 0);
+}
+
 export const clearChunks = id => tx(['chunks'], 'readwrite', t => { t.objectStore('chunks').delete(IDBKeyRange.bound([id, 0], [id, Infinity])); });
 
 export async function wipe() {
@@ -54,7 +66,7 @@ export async function wipe() {
 }
 
 const SETTINGS_KEY = 'sl-settings';
-const DEFAULT_SETTINGS = { name: '', trimShare: true, autoStopMin: 5 };
+const DEFAULT_SETTINGS = { name: '', trimShare: true, autoStopMin: 15 }; // autoStopMin 0 = never
 export function settings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
   catch { return { ...DEFAULT_SETTINGS }; }

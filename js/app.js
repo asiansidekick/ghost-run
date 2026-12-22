@@ -22,10 +22,12 @@ import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, 
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '12 Dec 2026, 11:45 AM (v52)';
+export const APP_VERSION = '22 Dec 2026, 12:30 PM (v53)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
+// 5 minutes parked used to be the default and cut drives short in traffic: move it to 15 once
+{ const s0 = store.settings(); if (!s0.longerStop) store.saveSettings({ ...s0, autoStopMin: s0.autoStopMin === 5 ? 15 : s0.autoStopMin, longerStop: 1 }); }
 // the Neon HUD restyle: switch the map to the neon night look once; Settings can still pick light
 { const s0 = store.settings(); if (!s0.neonMap) store.saveSettings({ ...s0, mapStyle: s0.mapStyle === 'light' ? 'light' : 'dark', neonMap: 1 }); }
 let cleanup = null;
@@ -140,9 +142,42 @@ recorder.addEventListener('update', () => {
   if (recorder.active) pill.textContent = `● ${Math.round(recorder.speedKmh)} km/h`;
 });
 recorder.addEventListener('autostop', async () => {
-  const id = await recorder.stop();
-  toast('Parked for a while, so the drive was stopped and saved.', 4000);
+  const id = await recorder.stop(true);
+  toast('Parked for a while, so the recording was stopped and saved.', 4000);
   if (id) location.hash = '#/drive/' + id;
+});
+
+recorder.addEventListener('paused', e => {
+  toast(`Recording again. It was paused for ${fmtDur(e.detail)} while this app was off screen.`, 6000);
+});
+
+// If the phone closed the app in the middle of a recording, carry on with it as soon as the app is opened again.
+const CARRY_ON_MS = 30 * 60000;
+async function carryOn() {
+  if (location.hash && location.hash !== '#/' && location.hash !== '#/record') return;
+  const d = (await store.allDrives()).filter(x => x.status === 'recording').sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!d) return;
+  const pts = await store.chunkPoints(d.id);
+  if (Date.now() - (pts.length ? pts[pts.length - 1].t : d.startedAt) > CARRY_ON_MS) return;
+  if (!(await holdRecordingLock()) || recorder.active) return; // another tab is still recording it
+  await recorder.start(d.id);
+  toast('The app was closed while recording, so it carried on where it left off.', 6000);
+  if (location.hash === '#/record') route(); else location.hash = '#/record';
+}
+// Held by the page that is recording and let go by the browser when that page is gone.
+let lockHeld = null;
+function holdRecordingLock() {
+  if (lockHeld || !navigator.locks) return Promise.resolve(true);
+  return new Promise(res => {
+    navigator.locks.request('ghost-run-recording', { ifAvailable: true }, lock => {
+      res(!!lock);
+      return lock ? new Promise(done => { lockHeld = done; }) : undefined;
+    }).catch(() => res(true));
+  });
+}
+recorder.addEventListener('update', () => {
+  if (recorder.active) holdRecordingLock();
+  else if (lockHeld) { lockHeld(); lockHeld = null; }
 });
 
 // ---------- home ----------
@@ -186,8 +221,7 @@ async function homeView() {
       </section>`}
   `;
   view.querySelectorAll('[data-resume]').forEach(b => b.onclick = () => {
-    recorder.start(b.dataset.resume);
-    location.hash = '#/record';
+    recorder.start(b.dataset.resume).then(() => { location.hash = '#/record'; });
   });
   view.querySelectorAll('[data-finish]').forEach(b => b.onclick = async () => {
     const d = await finishDrive(b.dataset.finish);
@@ -329,10 +363,10 @@ function recordView() {
           <li>Put the phone in a fixed cradle, ideally plugged in to charge.</li>
           <li>Tap Start while you're parked.</li>
           <li>Leave this page open on screen while you drive. The screen stays on and the map follows you.</li>
-          <li>Once parked, hold Stop. If you forget, it stops on its own after ${store.settings().autoStopMin} minutes parked.</li>` : `
+          <li>Once parked, hold Stop. ${store.settings().autoStopMin ? `If you forget, it stops on its own after ${store.settings().autoStopMin} minutes parked.` : ''}</li>` : `
           <li>Tap Start where you set off.</li>
           <li>Keep this page open with the screen on${a === 'ride' ? ', with the phone on a bar mount if you can' : a === 'boat' ? ', and the phone somewhere dry' : ''}. Taking a call or switching apps pauses recording.</li>
-          <li>Hold Stop when you're done.${ACTIVITIES[a].moveKmh ? ` If you forget, it stops on its own after ${store.settings().autoStopMin} minutes standing still.` : ''}</li>
+          <li>Hold Stop when you're done.${ACTIVITIES[a].moveKmh && store.settings().autoStopMin ? ` If you forget, it stops on its own after ${store.settings().autoStopMin} minutes standing still.` : ''}</li>
           <li>Off-road is fine: it records wherever the GPS can see the sky, roads or not.</li>`;
     view.innerHTML = `
       ${g ? `<section class="card banner follow-banner">
@@ -437,8 +471,8 @@ function recordView() {
     const sp = speedFor(actNow, recorder.speedKmh);
     $('#lv').textContent = sp.n; $('#lvu').textContent = sp.u;
     $('#ld').textContent = fmtKm(recorder.distance);
-    $('#ls').textContent = recorder.error || (recorder.count ? `Recording · GPS ±${Math.round(recorder.accuracy ?? 0)} m` : 'Waiting for GPS…');
-    $('#ls').className = 'live-status ' + (recorder.error ? 'bad' : recorder.count ? 'ok' : '');
+    $('#ls').textContent = recorder.error || (recorder.weak ? `Weak GPS (±${Math.round(recorder.accuracy)} m), not recording until it improves` : recorder.count ? `Recording · GPS ±${Math.round(recorder.accuracy ?? 0)} m` : 'Waiting for GPS…');
+    $('#ls').className = 'live-status ' + (recorder.error || recorder.weak ? 'bad' : recorder.count ? 'ok' : '');
     $('#lf').innerHTML = [
       recorder.wakeLock ? 'Screen kept on' : 'Screen may sleep: keep this page open',
       (ACTIVITIES[recorder.activity] || {}).pace ? `${(ACTIVITIES[recorder.activity] || {}).icon} ${cap(ACTIVITIES[recorder.activity].noun)}` : recorder.motionOk ? 'Motion sensor on' : 'Using GPS for braking',
@@ -724,6 +758,15 @@ async function sharedView(payload) {
   renderDrive(d, { own: false });
 }
 
+// Why a recording has pieces missing, in plain words
+function recordingTrouble(log) {
+  if (!log) return '';
+  const bits = [];
+  if (log.offMs > 15000) bits.push(`The app was off screen for ${fmtDur(log.offMs)} (screen locked, or another app open), and nothing records then.`);
+  if (log.noGpsMs > 15000) bits.push(`The phone gave no usable GPS for ${fmtDur(log.noGpsMs)} with the app on screen${log.weakFixes ? ' (the signal was too weak)' : ''}.`);
+  return bits.length ? `<p class="muted small" id="trouble">${bits.join(' ')}</p>` : '';
+}
+
 function stars(n) { return '●'.repeat(n) + '○'.repeat(5 - n); }
 
 function renderDrive(drive, { own, save }) {
@@ -775,6 +818,8 @@ function renderDrive(drive, { own, save }) {
       <p class="muted small">${esc(limitsNote)}</p>
     </section>` : ''}
     <section id="same"></section>
+    ${drive.autoStopped ? `<p class="muted small">This recording stopped on its own after ${drive.autoStopped} minutes in one place. You can change that in <a href="#/settings">Settings</a>.</p>` : ''}
+    ${recordingTrouble(drive.log)}
     ${S.gaps ? `<p class="muted small">Recording paused ${S.gaps} time${S.gaps > 1 ? 's' : ''} (page closed or GPS lost). Gaps are shown dashed on the map.</p>` : ''}
 
     <h2 class="section-title">Speed</h2>
@@ -1784,7 +1829,7 @@ function settingsView() {
       <label>Your name on shared links<input id="sname" value="${esc(s.name)}" placeholder="e.g. Phil"></label>
       <label class="check"><input type="checkbox" id="strim" ${s.trimShare ? 'checked' : ''}> Hide the first and last 200 m when sharing, so friends can't see where you live</label>
       <label>Stop recording after parked for
-        <select id="sauto">${[3, 5, 10, 15].map(m => `<option value="${m}" ${m === s.autoStopMin ? 'selected' : ''}>${m} minutes</option>`).join('')}</select>
+        <select id="sauto">${[5, 10, 15, 30, 60, 0].concat(s.autoStopMin === 3 ? [3] : []).map(m => `<option value="${m}" ${m === s.autoStopMin ? 'selected' : ''}>${m ? m + ' minutes' : 'Never, only when I hold Stop'}</option>`).join('')}</select>
       </label>
       <label>Map style
         <select id="sstyle">${[['dark', 'Neon (dark)'], ['auto', 'Day and night (light by day)'], ['light', 'Always light']].map(([v, t]) => `<option value="${v}" ${v === (s.mapStyle || 'dark') ? 'selected' : ''}>${t}</option>`).join('')}</select>
@@ -1879,6 +1924,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 if (webglOk()) loadStyle(); // fetch the map style early so maps open straight away
 route();
+carryOn().catch(() => {});
 
 // Leaflet finishes a zoom animation on a timer; removing the map before it fires throws.
 // So stop it now and remove it once any animation has had time to end.
