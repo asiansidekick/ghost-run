@@ -17,12 +17,13 @@ import { open3D, pinchZoom } from './map3d.js';
 import { plan3D, flatPlanMap } from './planmap.js';
 import { profile, elevChart, gradeLines } from './elevation.js';
 import { WindscreenHud } from './hud.js';
+import { PocketMode, guidedAccessHelp } from './pocket.js';
 import { LiveLimit, isOver } from './livelimit.js';
 import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, motionHelp } from './perms.js';
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '22 Dec 2026, 12:30 PM (v53)';
+export const APP_VERSION = '22 Dec 2026, 2:15 PM (v54)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -300,6 +301,20 @@ let pendingGuide = null;
 let autoPlay = null; // a drive to start replaying as soon as its page opens
 let lastReroute = 0;
 let hudOpen = false; // the windscreen HUD stays up across re-renders (a new route) while recording
+let pocket = null; // pocket mode's black screen; it sits over whatever page is open while recording
+function openPocket() {
+  if (pocket || !recorder.active) return;
+  $('#toast').hidden = true;
+  pocket = new PocketMode({
+    recorder,
+    info: () => `${fmtClock(Date.now() - (recorder.startedAt || Date.now()))} · ${fmtKm(recorder.distance)}`,
+    onClose: () => { pocket = null; },
+    onWake: ({ ms, offMs }) => {
+      recorder.emit(); // the map was left alone while the screen was black: catch up
+      toast(`Pocket mode ran for ${fmtDur(ms)}. ` + (offMs > 5000 ? `Recording was paused for ${fmtDur(offMs)} of it because the phone locked or left the app.` : 'The app stayed open the whole time.'), 6000);
+    },
+  });
+}
 const voice = new Voice();
 const turnsCache = new WeakMap();
 function getTurns(guide) {
@@ -380,6 +395,10 @@ function recordView() {
         <ol class="steps" id="tips">${tips(act)}</ol>
         <p class="muted small" id="tipNote">${act === 'drive' ? "Don't touch the phone while driving. Taking a call or switching apps pauses recording, and the gap shows on the map." : 'Gaps in recording show dashed on the map.'}</p>
       </section>
+      <section class="card pocket-card">
+        <label class="check"><input type="checkbox" id="pkAuto" ${store.settings().pocket ? 'checked' : ''}><span><b>Pocket mode</b><br><span class="small muted">After Start the screen goes black and ignores taps, so the phone can ride in a pocket. Hold the ring for 2 seconds to wake it. Don't press the side button: that pauses recording.</span></span></label>
+        ${guidedAccessHelp()}
+      </section>
       <div id="permBox"></div>
       ${g ? '' : `<a href="#/plan" class="btn ghost plan-btn">🧭 Plan a route first</a>`}`;
     $('#actPick').querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
@@ -389,10 +408,12 @@ function recordView() {
       $('#tips').innerHTML = tips(act);
       $('#tipNote').textContent = act === 'drive' ? "Don't touch the phone while driving. Taking a call or switching apps pauses recording, and the gap shows on the map." : 'Gaps in recording show dashed on the map.';
     });
+    $('#pkAuto').onchange = e => store.saveSettings({ ...store.settings(), pocket: e.target.checked });
     if ($('#nofollow')) $('#nofollow').onclick = () => { pendingGuide = null; recordView(); };
     const startNow = () => {
       if (pendingGuide) voice.unlock();
       recorder.start(null, pendingGuide, act); pendingGuide = null;
+      if (store.settings().pocket) openPocket();
       if (webglOk()) Promise.all([loadMapLibre(), loadStyle()]).catch(() => {}).then(() => { if (location.hash === '#/record') recordView(); });
       else recordView();
     };
@@ -417,6 +438,7 @@ function recordView() {
         <button class="btn small ghost recenter" id="recenter" hidden>Re-centre</button>
         <button class="btn small ghost mapmode-btn" id="mapmode" aria-label="Switch map view"></button>
         <button class="btn small ghost hud-open-btn" id="hudbtn" aria-label="Windscreen HUD">HUD</button>
+        <button class="btn small ghost pocket-btn" id="pocketbtn" aria-label="Pocket mode: black screen, keeps recording">Pocket</button>
         ${g ? `<div class="turn-banner" id="tb"><span class="tb-arrow">…</span><span class="tb-text">Working out the turns…</span></div>
         <button class="btn small ghost voice-btn" id="voice" aria-label="Voice on or off"></button>
         <div class="ghost-edge" id="ge" hidden><i class="ge-arrow"></i>${GHOST_SVG}<b id="geT"></b></div>` : ''}
@@ -466,6 +488,7 @@ function recordView() {
   };
   const closeHud = () => { hudOpen = false; if (hud) { hud.remove(); hud = null; } };
   $('#hudbtn').onclick = openHud;
+  $('#pocketbtn').onclick = openPocket;
   const upd = () => {
     if (!recorder.active) return;
     const sp = speedFor(actNow, recorder.speedKmh);
@@ -477,7 +500,7 @@ function recordView() {
       recorder.wakeLock ? 'Screen kept on' : 'Screen may sleep: keep this page open',
       (ACTIVITIES[recorder.activity] || {}).pace ? `${(ACTIVITIES[recorder.activity] || {}).icon} ${cap(ACTIVITIES[recorder.activity].noun)}` : recorder.motionOk ? 'Motion sensor on' : 'Using GPS for braking',
     ].map(t => `<span>${t}</span>`).join('');
-    if (recorder.count !== lastCount && recorder.last) {
+    if (recorder.count !== lastCount && recorder.last && !pocket) { // no map drawing behind the black screen
       lastCount = recorder.count;
       const ll = [recorder.last.la, recorder.last.lo];
       if (recorder.speedKmh > 4) map.updateHeading(recorder.gpsHeading, recorder.track);
@@ -611,7 +634,7 @@ function recordView() {
   // an arrow at the edge of the map points to it
   const ghostTick = ghostOn ? setInterval(() => {
     const tr = recorder.tracker;
-    if (!tr || !recorder.last || recorder.lastFixAt == null) return;
+    if (pocket || !tr || !recorder.last || recorder.lastFixAt == null) return;
     const gp = tr.ghostAt(recorder.last.t + (Date.now() - recorder.lastFixAt));
     const st = recorder.guideState;
     if (hud) hud.setGhostGap(gp && st && st.started ? gp.prog - tr.cum[st.idx] : null);
