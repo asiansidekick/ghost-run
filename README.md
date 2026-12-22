@@ -6,6 +6,7 @@ A mobile web app that logs your drives (route, speed, acceleration and braking) 
 
 - Open the site on your phone and add it to the home screen (iPhone: Share → Add to Home Screen).
 - Tap **Start a drive** while parked, leave the page on screen, and hold **Stop** once parked again.
+- **Pocket mode** (a tick box before Start, or the Pocket button while recording) blacks out the screen and ignores taps but keeps the page open, so it keeps recording in a pocket. Hold the ring for 2 seconds to wake it. Locking the phone or leaving the app still pauses recording.
 - Stretches over the speed limit show in red on the map and speed chart. Limits come from OpenStreetMap where roads are tagged, and Thai defaults elsewhere (80 km/h in greater Bangkok, 90 outside, 90 on untagged Bangkok expressways, 120 on motorways outside Bangkok). They're approximate.
 - Sharing packs the drive into the link itself (after the `#`), so there is no server or account. A shared route opens with a map and turn-by-turn directions.
 
