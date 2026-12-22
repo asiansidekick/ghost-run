@@ -780,3 +780,6 @@ body:has(.live-map-mode) .live-map-wrap { min-height: 120px; }
 .perm-list li.ok::before { content: "✓"; color: var(--green); text-shadow: 0 0 8px var(--green); }
 .perm-list li span { font-size: 0.88rem; opacity: 0.8; }
 .btn.perm-btn:disabled { opacity: 0.6; }
+
+/* a message never blocks the Stop button under it */
+.toast { pointer-events: none; }
