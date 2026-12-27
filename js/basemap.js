@@ -110,6 +110,15 @@ export function labelLayerId(map) {
   return l ? l.id : undefined;
 }
 
+// Where a route goes: above every road, path and building of the map. The dark style lists a label layer
+// before its roads, so "below the first label" would hide the route under any road it crosses.
+export function routeLayerId(map) {
+  const layers = map.getStyle().layers;
+  const last = layers.findLastIndex(l => l.type !== 'symbol' && /^(highway|road|street|railway|bridge|tunnel|building|aeroway)/.test(l.id));
+  const l = layers.slice(last + 1).find(x => x.type === 'symbol');
+  return l ? l.id : undefined;
+}
+
 let leafletGL = null;
 function loadLeafletGL() {
   if (window.L && L.maplibreGL) return Promise.resolve();

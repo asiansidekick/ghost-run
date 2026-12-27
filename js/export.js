@@ -8,7 +8,7 @@ export function gpx(drive, A) {
   A.pts.forEach((p, i) => {
     if (p.gapBefore && cur.length) { seg.push(cur); cur = []; }
     const raw = drive.points[i];
-    cur.push(`      <trkpt lat="${p.la}" lon="${p.lo}"><time>${new Date(p.t).toISOString()}</time><extensions><speed>${(p.v / 3.6).toFixed(2)}</speed></extensions>${raw.ac != null ? `<hdop>${(raw.ac / 5).toFixed(1)}</hdop>` : ''}</trkpt>`);
+    cur.push(`      <trkpt lat="${raw.la}" lon="${raw.lo}"><time>${new Date(p.t).toISOString()}</time><extensions><speed>${(p.v / 3.6).toFixed(2)}</speed></extensions>${raw.ac != null ? `<hdop>${(raw.ac / 5).toFixed(1)}</hdop>` : ''}</trkpt>`);
   });
   if (cur.length) seg.push(cur);
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -26,7 +26,7 @@ export function csv(drive, A) {
   A.pts.forEach((p, i) => {
     const raw = drive.points[i];
     rows.push([
-      new Date(p.t).toISOString(), p.la, p.lo, p.v.toFixed(1), p.limit ?? '',
+      new Date(p.t).toISOString(), raw.la, raw.lo, p.v.toFixed(1), p.limit ?? '',
       p.limitSrc === 'o' ? 'openstreetmap' : p.limitSrc === 'd' ? 'thai_default' : '',
       p.over ? 1 : 0, p.a.toFixed(3), p.m != null ? p.m.toFixed(3) : '', raw.ac ?? '',
     ].join(','));

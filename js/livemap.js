@@ -1,7 +1,7 @@
 // The live map while recording: a 3D, heading-up view that turns with you (like a sat-nav),
 // or a flat north-up view. Built on MapLibre with OpenFreeMap vector maps (3D buildings, day and night);
 // loaded only when needed.
-import { styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, foldCredits } from './basemap.js';
+import { styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, routeLayerId, foldCredits } from './basemap.js';
 import { addTerrain } from './terrain.js';
 let loading = null;
 export function loadMapLibre() {
@@ -48,8 +48,8 @@ export class LiveMap {
     this.loaded = new Promise(res => this.map.once('style.load', () => {
       const m = this.map;
       if (this.vector) add3dBuildings(m, this.theme, 0.55);
-      const before = this.vector ? labelLayerId(m) : undefined;
-      addTerrain(m, { three: true, moving: true, theme: this.theme, before });
+      const before = this.vector ? routeLayerId(m) : undefined;
+      addTerrain(m, { three: true, moving: true, theme: this.theme, before: this.vector ? labelLayerId(m) : undefined });
       m.addSource('guide', { type: 'geojson', data: line([]) });
       m.addSource('trail', { type: 'geojson', data: line([]) });
       // line widths grow with zoom, like a sat-nav

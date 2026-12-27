@@ -1,7 +1,7 @@
 // A tilted 3D map for replays (buildings stand up, the camera can follow the car), built on MapLibre.
 // It mirrors what the flat Leaflet replay map shows: coloured lines, pins and moving dots.
 import { loadMapLibre } from './livemap.js';
-import { loadStyle, styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, RASTER_STYLE, foldCredits } from './basemap.js';
+import { loadStyle, styleNow, isVector, mapTheme, add3dBuildings, labelLayerId, routeLayerId, RASTER_STYLE, foldCredits } from './basemap.js';
 import { bearing } from './analysis.js';
 import { addTerrain } from './terrain.js';
 
@@ -56,8 +56,8 @@ export class Map3D {
     }
     this.ready = new Promise(res => this.map.once('style.load', () => {
       if (this.vector) add3dBuildings(this.map, theme, 0.9);
-      this.before = this.vector ? labelLayerId(this.map) : undefined;
-      addTerrain(this.map, { three: true, moving: autoCam, theme, before: this.before });
+      this.before = this.vector ? routeLayerId(this.map) : undefined;
+      addTerrain(this.map, { three: true, moving: autoCam, theme, before: this.vector ? labelLayerId(this.map) : undefined });
       res();
     }));
   }
@@ -149,7 +149,8 @@ export class Map3D {
   resetTrack() { this.lastTrack = null; }
 
   // chase camera: behind the car, facing where it's going (heading smoothed so it doesn't swing)
-  follow([la, lo], from, { duration = 0, speed = null } = {}) {
+  // from, to: points on the way in and out; the camera faces from one toward the other
+  follow([la, lo], from, { duration = 0, speed = null, to = null } = {}) {
     // 'heli' is the chase camera (race footage): low and tight behind the car, swinging round with it;
     // 'street' is a calmer, higher view
     const chase = this.cam !== 'street';
@@ -157,13 +158,16 @@ export class Map3D {
     const now = performance.now(), dt = Math.min(0.1, ((now - (this.lastFollow || now)) / 1000) || 0.016);
     this.lastFollow = now;
     const ease = tau => (duration ? 1 : 1 - Math.exp(-dt / tau));
-    if (from && (from[0] !== la || from[1] !== lo)) {
-      const h = bearing(from[0], from[1], la, lo);
+    const end = to || [la, lo];
+    if (from && (from[0] !== end[0] || from[1] !== end[1])) {
+      const h = bearing(from[0], from[1], end[0], end[1]);
       if (this.heading == null) this.heading = h;
       else {
         const d = ((h - this.heading + 540) % 360) - 180;
-        // small wiggles are ignored; real bends are followed smoothly
-        if (Math.abs(d) > 4) this.heading = (this.heading + d * ease(chase ? 0.9 : 1.6) + 360) % 360;
+        // small wiggles are ignored; real bends are followed smoothly (from zero at the edge of the
+        // ignored part, so the turn never starts or stops with a jerk)
+        const turn = Math.sign(d) * Math.max(0, Math.abs(d) - 4);
+        this.heading = (this.heading + turn * ease(chase ? 0.9 : 1.6) + 360) % 360;
         // how hard we're turning (eased): used to swing the camera out wide through bends
         this.turn = (this.turn || 0) + (Math.max(-60, Math.min(60, d)) - (this.turn || 0)) * ease(1.5);
       }
