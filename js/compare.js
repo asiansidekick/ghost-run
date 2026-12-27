@@ -88,7 +88,7 @@ export function compareGroup(ref, candidates, myName) {
   const entries = all.map(({ d }) => {
     const i0 = nearestIn(d.points, startP).i;
     const i1 = nearestIn(d.points, endP, i0 + 1).i;
-    const A = analyse(d.points, actOf(d).limits ? d.limits : undefined);
+    const A = analyse(d.points, actOf(d).limits ? d.limits : undefined, actOf(d));
     const slice = A.pts.slice(i0, i1 + 1);
     const ms = d.points[i1].t - d.points[i0].t;
     const dist = slice[slice.length - 1].dist - slice[0].dist;
@@ -111,14 +111,14 @@ export function compareGroup(ref, candidates, myName) {
 export function positionAt(e, elapsed) {
   const P = e.A.pts;
   const t0 = P[e.i0].t, target = t0 + elapsed;
-  if (target >= P[e.i1].t) { const p = P[e.i1]; return { la: p.la, lo: p.lo, v: p.v, g: 0, over: p.over, limit: p.limit, i: e.i1, done: true, prog: p.dist - P[e.i0].dist }; }
+  if (target >= P[e.i1].t) { const p = P[e.i1]; return { la: p.la, lo: p.lo, v: p.v, vs: p.vs, g: 0, over: p.over, limit: p.limit, i: e.i1, done: true, prog: p.dist - P[e.i0].dist }; }
   let lo = e.i0, hi = e.i1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (P[mid].t <= target) lo = mid; else hi = mid; }
   const a = P[lo], b = P[hi];
   const f = b.t > a.t ? (target - a.t) / (b.t - a.t) : 0;
   return {
     la: a.la + f * (b.la - a.la), lo: a.lo + f * (b.lo - a.lo),
-    v: a.v + f * (b.v - a.v), g: a.a + f * (b.a - a.a), over: a.over, limit: a.limit, i: lo, done: false,
+    v: a.v + f * (b.v - a.v), vs: a.vs + f * (b.vs - a.vs), g: a.a + f * (b.a - a.a), over: a.over, limit: a.limit, i: lo, done: false,
     prog: a.dist + f * (b.dist - a.dist) - P[e.i0].dist,
   };
 }

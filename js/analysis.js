@@ -26,8 +26,60 @@ export function bearing(aLat, aLon, bLat, bLon) {
 
 const median3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
 
+// GPS wanders a few metres from fix to fix (far more between tall buildings), which draws a wobbly line
+// and shakes the replay. This gives a calmer line to draw: each point becomes a weighted average of its
+// neighbours over about as many metres as the GPS was unsure by, so a slow walk is smoothed over many
+// fixes and a fast drive over hardly any, and real corners stay put. The recording itself isn't changed.
+function smoothTrack(points, gapBefore) {
+  const n = points.length, out = new Array(n);
+  for (let s = 0; s < n;) {
+    let e = s; while (e + 1 < n && !gapBefore[e + 1]) e++;
+    let a = s, b = s;
+    for (let i = s; i <= e; i++) {
+      const p = points[i];
+      // speed over 10 s from where you got to, so the wobble itself doesn't count as moving; or the
+      // phone's own speed when that's higher, as in a hairpin, which would otherwise be cut short
+      while (points[a].t < p.t - 5000) a++;
+      while (b < e && points[b].t < p.t + 5000) b++;
+      let sp = 0;
+      for (let k = a; k <= b; k++) sp += Math.max(0, points[k].s ?? 0);
+      const v = Math.max(sp / (b - a + 1), hav(points[a].la, points[a].lo, points[b].la, points[b].lo) / Math.max(1, (points[b].t - points[a].t) / 1000));
+      const metres = Math.max(4, Math.min(18, 1.3 * (p.ac ?? 8)));
+      const sig = Math.min(20, metres / Math.max(0.5, v)) * 1000;
+      // the same reach either way, so the line isn't dragged in at its ends
+      const reach = Math.min(2.5 * sig, p.t - points[s].t, points[e].t - p.t);
+      let w = 0, la = 0, lo = 0;
+      const add = q => {
+        // near in time and in place, so standing at a light isn't pulled back along the way you came
+        const k = Math.exp(-0.5 * (((q.t - p.t) / sig) ** 2 + (hav(p.la, p.lo, q.la, q.lo) / (1.5 * metres)) ** 2)) / ((q.ac ?? 8) ** 2 + 9);
+        w += k; la += k * (q.la - p.la); lo += k * (q.lo - p.lo);
+      };
+      add(p);
+      for (let k = i - 1; k >= s && p.t - points[k].t <= reach; k--) add(points[k]);
+      for (let k = i + 1; k <= e && points[k].t - p.t <= reach; k++) add(points[k]);
+      out[i] = { t: p.t, ac: p.ac, s: p.s, la: p.la + la / w, lo: p.lo + lo / w };
+    }
+    s = e + 1;
+  }
+  return out;
+}
+
+// Speed averaged over roughly half a minute: on foot, pace jumps by minutes per km from fix to fix.
+function steadySpeeds(pts) {
+  const SIG = 12000;
+  return pts.map((p, i) => {
+    let w = 1, v = p.v;
+    const add = q => { const k = Math.exp(-0.5 * ((q.t - p.t) / SIG) ** 2); w += k; v += k * q.v; };
+    for (let k = i - 1; k >= 0 && !pts[k + 1].gapBefore && p.t - pts[k].t <= 2.5 * SIG; k--) add(pts[k]);
+    for (let k = i + 1; k < pts.length && !pts[k].gapBefore && pts[k].t - p.t <= 2.5 * SIG; k++) add(pts[k]);
+    return v / w;
+  });
+}
+
 // limits: { v: [km/h|null per point], src: ['o'|'d' per point] } or undefined
-export function analyse(points, limits) {
+// pace: an activity shown as pace. Points come back with la/lo smoothed for drawing, and vs: the speed
+// to show in a replay (steadied for pace, otherwise the same as v). Distances and stats use the raw fixes.
+export function analyse(points, limits, { pace = false } = {}) {
   const n = points.length;
   const out = new Array(n);
   let dist = 0;
@@ -59,6 +111,9 @@ export function analyse(points, limits) {
     return 0.25 * med[i - 1] + 0.5 * v + 0.25 * med[i + 1];
   });
   for (let i = 0; i < n; i++) out[i].v = sm[i] * 3.6; // km/h
+  const steady = pace ? steadySpeeds(out) : null;
+  // twice: the second pass rounds off the small kinks the first leaves
+  smoothTrack(smoothTrack(points, gapBefore), gapBefore).forEach((q, i) => { out[i].la = q.la; out[i].lo = q.lo; out[i].vs = steady ? steady[i] : out[i].v; });
 
   // longitudinal acceleration (g) from the change in speed
   for (let i = 0; i < n; i++) {

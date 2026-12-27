@@ -23,7 +23,7 @@ import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, 
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '22 Dec 2026, 2:15 PM (v54)';
+export const APP_VERSION = '27 Dec 2026, 10:50 PM (v55)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -795,7 +795,7 @@ function stars(n) { return '●'.repeat(n) + '○'.repeat(5 - n); }
 function renderDrive(drive, { own, save }) {
   const act = actOf(drive), motor = !act.pace;
   const spd = v => speedFor(act, v);
-  const A = analyse(drive.points, act.limits ? drive.limits : undefined);
+  const A = analyse(drive.points, act.limits ? drive.limits : undefined, act);
   const S = A.summary;
   const lim = drive.limits || {};
   const limitsNote = lim.status === 'pending'
@@ -909,7 +909,7 @@ function renderDrive(drive, { own, save }) {
   let prof = drive.elev && drive.elev.v === 1 ? drive.elev.p : null, gradeOn = false, gradeLayer = null, elevCh = null;
   function applyGrade() {
     if (!prof) return;
-    const gl = gradeLines(prof).map(l => ({ ...l, weight: 5, opacity: 0.95 }));
+    const gl = gradeLines({ ...prof, lls: along(drive.points, A.pts, prof.d) }).map(l => ({ ...l, weight: 5, opacity: 0.95 }));
     if (gradeOn) {
       if (!gradeLayer) gradeLayer = L.layerGroup(gl.map(l => L.polyline(l.coords, { color: l.color, weight: 5, opacity: 0.95 })));
       map.removeLayer(speedLayer); gradeLayer.addTo(map);
@@ -932,7 +932,19 @@ function renderDrive(drive, { own, save }) {
   const latG = lateralG(A.pts);
   let latSoft = null;
   const hudAt = (p, v, g, lat) => setHud($('.map-box'), { v: spd(v).n, unit: spd(v).u, limit: act.limits ? p.limit : null, over: p.over, g: motor ? g : null, lat });
-  const prevOf = i => { const q = A.pts[Math.max(0, i - 8)]; return [q.la, q.lo]; };
+  // which way the camera faces: from a point behind you to one ahead, far enough apart to ride out GPS wobble
+  const AIM_M = 20;
+  const aim = i => {
+    const p = A.pts[i], far = q => hav(p.la, p.lo, q.la, q.lo) >= AIM_M;
+    let a = Math.max(0, i - 8), b = i;
+    while (a > 0 && i - a < 120 && !far(A.pts[a])) a--;
+    while (b < A.pts.length - 1 && b - i < 120 && !far(A.pts[b])) b++;
+    const back = A.pts[a], on = A.pts[b];
+    // doubling back: the points either side nearly meet, so just face the way ahead
+    const from = b > i && hav(back.la, back.lo, on.la, on.lo) < AIM_M / 2 ? p : back;
+    return { from: [from.la, from.lo], to: [on.la, on.lo] };
+  };
+  const chase = (ll, i, opts) => { const { from, to } = aim(i); m3.follow(ll, from, { ...opts, to }); };
   // camera views: helicopter (default), street level, or the flat map
   const VIEWS = { heli: '🎥 Chase', street: '🚁 High', '2d': '🗺 2D' };
   let viewMode = store.settings().replayView || 'heli';
@@ -942,7 +954,7 @@ function renderDrive(drive, { own, save }) {
     if ($('#v3d')) $('#v3d').textContent = VIEWS[mode];
     if (mode === '2d') return set3D(false);
     await set3D(true);
-    if (m3) { m3.cam = mode; m3.zoomBias = 0; const p = A.pts[idx]; m3.follow([p.la, p.lo], idx ? prevOf(idx) : null, { duration: 600 }); }
+    if (m3) { m3.cam = mode; m3.zoomBias = 0; const p = A.pts[idx]; chase([p.la, p.lo], idx, { duration: 600 }); }
   }
   async function set3D(on) {
     if (!$('#v3d')) return;
@@ -951,7 +963,7 @@ function renderDrive(drive, { own, save }) {
     $('#map3d').hidden = false; $('#map').style.visibility = 'hidden';
     try {
       m3 = await open3D($('#map3d'), { autoCam: true }); m3.cam = viewMode;
-      m3.onBias = () => { if (!playing && m3) { const p = A.pts[idx]; m3.follow([p.la, p.lo], idx ? prevOf(idx) : null, { duration: 1 }); } };
+      m3.onBias = () => { if (!playing && m3) { const p = A.pts[idx]; chase([p.la, p.lo], idx, { duration: 1 }); } };
     }
     catch (e) { console.warn(e); toast('The 3D view isn’t available on this phone.'); viewMode = '2d'; if ($('#v3d')) $('#v3d').textContent = VIEWS['2d']; return set3D(false); }
     if (!document.body.contains($('#map3d'))) { m3.remove(); m3 = null; return; }
@@ -962,14 +974,15 @@ function renderDrive(drive, { own, save }) {
     m3dot = m3.dot(`<div class="live-dot${playing ? ' moving' : ''}" style="--c:${blue}"><i></i><span class="spd">0</span>${tagHTML(drive)}</div>`, [A.pts[idx].la, A.pts[idx].lo]);
     const p = A.pts[idx];
     m3dot.setLatLng([p.la, p.lo]); m3trail.setLatLngs(A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]));
-    setSpd(p.v);
-    m3.follow([p.la, p.lo], idx ? prevOf(idx) : [A.pts[Math.min(4, A.pts.length - 1)].la, A.pts[Math.min(4, A.pts.length - 1)].lo].map((x, k) => 2 * [p.la, p.lo][k] - x));
+    setSpd(p.vs);
+    chase([p.la, p.lo], idx);
   }
   if ($('#v3d')) $('#v3d').onclick = () => setView({ heli: 'street', street: '2d', '2d': 'heli' }[viewMode]);
 
   // replay + charts
   const cs = $('#cs'), cg = $('#cg'), scrub = $('#scrub'), readout = $('#readout');
   let idx = 0;
+  const shown = {};
   const setIdx = (i, pan) => {
     idx = Math.max(0, Math.min(A.pts.length - 1, i));
     const p = A.pts[idx];
@@ -978,14 +991,15 @@ function renderDrive(drive, { own, save }) {
       trail.setLatLngs(idx ? A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]) : []);
       if (m3) {
         m3dot.setLatLng([p.la, p.lo]); m3trail.setLatLngs(A.pts.slice(0, idx + 1).map(q => [q.la, q.lo]));
-        if (pan) { m3.follow([p.la, p.lo], prevOf(idx), { duration: 300 }); }
+        if (pan) chase([p.la, p.lo], idx, { duration: 300 });
       }
     }
     dotEls().forEach(d => d.classList.toggle('over', !!p.over));
-    if (!playing) { setSpd(p.v); gSoft = p.a; latSoft = latG[idx]; setGBar($('#gbar'), p.a); hudAt(p, p.v, p.a, latSoft); }
+    const v = steadyV(shown, act, p.vs, playing);
+    if (!playing) { setSpd(v); gSoft = p.a; latSoft = latG[idx]; setGBar($('#gbar'), p.a); hudAt(p, v, p.a, latSoft); }
     if (pan && !map.getBounds().pad(-0.1).contains([p.la, p.lo])) map.panTo([p.la, p.lo]);
     scrub.value = idx;
-    readout.innerHTML = `<span>${fmtClock(p.t - first.t)}</span><span class="${p.over ? 'red-text' : ''}"><b>${spd(p.v).n}</b> ${spd(p.v).u}</span>${act.limits ? `<span>limit ${p.limit ?? '–'}${p.limitSrc === 'd' ? '*' : ''}</span>` : ''}${motor ? `<span>${p.a >= 0 ? '+' : ''}${p.a.toFixed(2)} g</span>` : act.pace ? `<span>${Math.round(p.v)} km/h</span>` : ''}`;
+    readout.innerHTML = `<span>${fmtClock(p.t - first.t)}</span><span class="${p.over ? 'red-text' : ''}"><b>${spd(v).n}</b> ${spd(v).u}</span>${act.limits ? `<span>limit ${p.limit ?? '–'}${p.limitSrc === 'd' ? '*' : ''}</span>` : ''}${motor ? `<span>${p.a >= 0 ? '+' : ''}${p.a.toFixed(2)} g</span>` : act.pace ? `<span>${Math.round(v)} km/h</span>` : ''}`;
     speedChart(cs, A, idx); gChart(cg, A, idx); drawElev();
   };
   scrub.oninput = () => { stopPlay(); setIdx(+scrub.value, true); };
@@ -1027,13 +1041,14 @@ function renderDrive(drive, { own, save }) {
       if (m3) {
         m3dot.setLatLng(ll);
         m3trail.setLatLngs([...trailPts, ll]);
-        m3.follow(ll, prevOf(j), { speed: a.v + f * (b.v - a.v) });
+        chase(ll, j, { speed: a.v + f * (b.v - a.v) });
       }
-      setSpd(a.v + f * (b.v - a.v));
+      const v = steadyV(shown, act, a.vs + f * (b.vs - a.vs), true);
+      setSpd(v);
       gSoft = ease(gSoft, a.a + f * (b.a - a.a));
       setGBar($('#gbar'), gSoft);
       latSoft = ease(latSoft, latG[j] + f * (latG[Math.min(j + 1, A.pts.length - 1)] - latG[j]));
-      hudAt(a, a.v + f * (b.v - a.v), gSoft, latSoft);
+      hudAt(a, v, gSoft, latSoft);
       trail.setLatLngs([...trailPts, ll]);
       if (j !== idx) setIdx(j, true);
       if (j >= A.pts.length - 1) { stopPlay(); return; }
@@ -1133,6 +1148,26 @@ function setGBar(el, g) {
   f.style.cssText = gFillStyle(g); f.className = gFillClass(g);
   const v = el.querySelector('.gb-val');
   if (v) v.textContent = `${g >= 0 ? '+' : '−'}${Math.abs(g).toFixed(2)} g`;
+}
+// The speed to show in a replay. Pace is unreadable when it changes every frame, so on foot it's
+// rounded to 5 seconds per km and changes a couple of times a second at most.
+function steadyV(state, act, v, playing) {
+  if (!act.pace) return v;
+  const now = performance.now();
+  if (!playing || state.at == null || now - state.at > 400) {
+    state.at = now;
+    state.v = v >= 1 ? 3600 / (Math.round(3600 / v / 5) * 5) : v;
+  }
+  return state.v;
+}
+// Where along the drawn line each distance d falls, measured on the raw fixes it was worked out from.
+function along(raw, pts, d) {
+  let i = 0, c = 0, len = hav(raw[0].la, raw[0].lo, raw[1].la, raw[1].lo);
+  return d.map(m => {
+    while (i < raw.length - 2 && c + len < m) { c += len; i++; len = hav(raw[i].la, raw[i].lo, raw[i + 1].la, raw[i + 1].lo); }
+    const f = len > 0 ? Math.min(1, (m - c) / len) : 0, a = pts[i], b = pts[i + 1];
+    return [a.la + f * (b.la - a.la), a.lo + f * (b.lo - a.lo)];
+  });
 }
 const ease = (prev, g, k = 0.18) => prev == null ? g : prev + (g - prev) * k;
 
@@ -1258,7 +1293,7 @@ function groupForSelection(drives) {
   const g = compareGroup(ref, rest, me);
   if (g && g.entries.length === drives.length) return { ...g, sameRoute: true };
   const entries = drives.map(d => {
-    const A = analyse(d.points, actOf(d).limits ? d.limits : undefined);
+    const A = analyse(d.points, actOf(d).limits ? d.limits : undefined, actOf(d));
     const n = d.points.length - 1;
     return {
       drive: d, A, i0: 0, i1: n, ms: d.points[n].t - d.points[0].t, dist: A.summary.distance,
@@ -1446,7 +1481,7 @@ function renderRace(group, fromHash) {
         el.classList.toggle('over', !!p.over && !p.done);
         el.classList.toggle('done', p.done);
         const sp = el.querySelector('.spd');
-        if (sp) sp.textContent = p.done ? '🏁' : Math.round(p.v);
+        if (sp) sp.textContent = p.done ? '🏁' : Math.round(p.vs);
       }
       const P = e.A.pts, end = Math.min(e.i1, e.i0 + Math.max(0, upperIdx(P, e.i0, e.i1, P[e.i0].t + t)));
       const tr = [...P.slice(e.i0, end + 1).map(q => [q.la, q.lo]), [p.la, p.lo]];
@@ -1456,7 +1491,7 @@ function renderRace(group, fromHash) {
       return { e, p };
     });
     {
-      const me = rows.find(r => r.e === refE) || rows[0], ra = actOf(refE.drive), rs = v => speedFor(ra, v);
+      const me = rows.find(r => r.e === refE) || rows[0], ra = actOf(refE.drive), rs = v => speedFor(ra, v), mv = steadyV(refE.shown || (refE.shown = {}), ra, me.p.vs, playing);
       if (!refE.latG) refE.latG = lateralG(refE.A.pts);
       refE.latSoft = playing ? ease(refE.latSoft, refE.latG[me.p.i] || 0) : refE.latG[me.p.i] || 0;
       let gap = null, gapName = '';
@@ -1468,7 +1503,7 @@ function renderRace(group, fromHash) {
         gap = me.p.done && riv.p.done ? me.e.ms - riv.e.ms : timeAtProg(me.e, d) - timeAtProg(riv.e, d);
         gapName = (riv.e.label || '').split(/[ ,]/)[0] || 'ghost';
       }
-      setHud($('.race-wrap'), { done: me.p.done, v: me.p.done ? 0 : rs(me.p.v).n, unit: rs(me.p.v).u, limit: ra.limits && !me.p.done ? me.p.limit : null, over: me.p.over && !me.p.done, g: ra.pace ? null : (me.p.done ? 0 : refE.gSoft || 0), lat: me.p.done ? 0 : refE.latSoft, gap, gapName });
+      setHud($('.race-wrap'), { done: me.p.done, v: me.p.done ? 0 : rs(mv).n, unit: rs(mv).u, limit: ra.limits && !me.p.done ? me.p.limit : null, over: me.p.over && !me.p.done, g: ra.pace ? null : (me.p.done ? 0 : refE.gSoft || 0), lat: me.p.done ? 0 : refE.latSoft, gap, gapName });
     }
     if (group.sameRoute !== false) rows.sort((a, b) => (b.p.done - a.p.done) || (a.p.done ? a.e.ms - b.e.ms : b.p.prog - a.p.prog));
     const lead = rows[0];
@@ -1476,7 +1511,7 @@ function renderRace(group, fromHash) {
       <div class="hud-row ${p.over && !p.done ? 'over' : ''}">
         <i style="background:${e.color}"></i>
         <span class="hud-name">${esc(group.sameRoute === false || dupNames ? e.label : e.label.split(',')[0])}</span>
-        <span class="hud-val">${p.done ? `🏁 ${fmtClock(e.ms)}` : `${Math.round(p.v)} km/h`}</span>
+        <span class="hud-val">${p.done ? `🏁 ${fmtClock(e.ms)}` : `${Math.round(p.vs)} km/h`}</span>
         <span class="hud-gap">${group.sameRoute === false ? fmtKm(p.prog) : k === 0 ? 'lead' : p.done ? '' : `−${fmtKm(Math.max(0, lead.p.prog - p.prog))}`}</span>
         <div class="gbar mini"><div class="gb-track"><i class="gb-mid"></i><div class="${gFillClass(e.gSoft || 0)}" style="${gFillStyle(p.done ? 0 : e.gSoft || 0)}"></div></div></div>
       </div>`).join('');
