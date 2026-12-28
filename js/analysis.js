@@ -7,6 +7,8 @@ export const SPEED_TOLERANCE = 2;     // km/h over the limit before a point coun
 export const SPEEDING_MIN_MS = 2000;  // a stretch must last this long to be marked red
 export const HARSH_ACCEL_G = 0.30;
 export const HARSH_BRAKE_G = 0.35;
+// goes up when the stats change, so summaries saved by an older version are worked out again
+export const SUMMARY_V = 2;
 const MOVING_KMH = 5;
 const STOPPED_KMH = 2;
 
@@ -30,7 +32,14 @@ const median3 = (a, b, c) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c
 // and shakes the replay. This gives a calmer line to draw: each point becomes a weighted average of its
 // neighbours over about as many metres as the GPS was unsure by, so a slow walk is smoothed over many
 // fixes and a fast drive over hardly any, and real corners stay put. The recording itself isn't changed.
-function smoothTrack(points, gapBefore) {
+// k: how many metres to average over per metre of GPS uncertainty (at least `least` metres).
+const DRAWN = { k: 1.3, least: 4 };
+// Distance uses a lighter touch: enough that wobble doesn't add metres nobody covered, little enough
+// that hairpins on a trail aren't cut short.
+const MEASURED = { k: 0.4, least: 2 };
+// done twice: the second pass rounds off the small kinks the first leaves
+const smoothTrack = (points, gapBefore, how) => smoothOnce(smoothOnce(points, gapBefore, how), gapBefore, how);
+function smoothOnce(points, gapBefore, { k: perM, least }) {
   const n = points.length, out = new Array(n);
   for (let s = 0; s < n;) {
     let e = s; while (e + 1 < n && !gapBefore[e + 1]) e++;
@@ -44,7 +53,7 @@ function smoothTrack(points, gapBefore) {
       let sp = 0;
       for (let k = a; k <= b; k++) sp += Math.max(0, points[k].s ?? 0);
       const v = Math.max(sp / (b - a + 1), hav(points[a].la, points[a].lo, points[b].la, points[b].lo) / Math.max(1, (points[b].t - points[a].t) / 1000));
-      const metres = Math.max(4, Math.min(18, 1.3 * (p.ac ?? 8)));
+      const metres = Math.max(least, Math.min(18, perM * (p.ac ?? 8)));
       const sig = Math.min(20, metres / Math.max(0.5, v)) * 1000;
       // the same reach either way, so the line isn't dragged in at its ends
       const reach = Math.min(2.5 * sig, p.t - points[s].t, points[e].t - p.t);
@@ -78,11 +87,11 @@ function steadySpeeds(pts) {
 
 // limits: { v: [km/h|null per point], src: ['o'|'d' per point] } or undefined
 // pace: an activity shown as pace. Points come back with la/lo smoothed for drawing, and vs: the speed
-// to show in a replay (steadied for pace, otherwise the same as v). Distances and stats use the raw fixes.
+// to show in a replay (steadied for pace, otherwise the same as v). Distances are measured along
+// `track`, a lightly smoothed line; the raw fixes are never changed.
 export function analyse(points, limits, { pace = false } = {}) {
   const n = points.length;
   const out = new Array(n);
-  let dist = 0;
   const raw = new Array(n).fill(0);
   const gapBefore = new Array(n).fill(false);
   for (let i = 0; i < n; i++) {
@@ -93,13 +102,18 @@ export function analyse(points, limits, { pace = false } = {}) {
       const dt = p.t - q.t;
       step = hav(q.la, q.lo, p.la, p.lo);
       if (dt > GAP_MS) gapBefore[i] = true;
-      else dist += step;
       if (p.s != null && p.s >= 0) raw[i] = p.s;
       else raw[i] = dt > 0 && !gapBefore[i] ? step / (dt / 1000) : raw[i - 1];
     } else {
       raw[i] = p.s != null && p.s >= 0 ? p.s : 0;
     }
-    out[i] = { i, t: p.t, la: p.la, lo: p.lo, dist, gapBefore: gapBefore[i] };
+    out[i] = { i, t: p.t, la: p.la, lo: p.lo, dist: 0, gapBefore: gapBefore[i] };
+  }
+  const track = smoothTrack(points, gapBefore, MEASURED);
+  let dist = 0;
+  for (let i = 1; i < n; i++) {
+    if (!gapBefore[i]) dist += hav(track[i - 1].la, track[i - 1].lo, track[i].la, track[i].lo);
+    out[i].dist = dist;
   }
   // smooth: median of 3 then a light weighted average, never across a gap
   const med = raw.map((v, i) => {
@@ -112,8 +126,7 @@ export function analyse(points, limits, { pace = false } = {}) {
   });
   for (let i = 0; i < n; i++) out[i].v = sm[i] * 3.6; // km/h
   const steady = pace ? steadySpeeds(out) : null;
-  // twice: the second pass rounds off the small kinks the first leaves
-  smoothTrack(smoothTrack(points, gapBefore), gapBefore).forEach((q, i) => { out[i].la = q.la; out[i].lo = q.lo; out[i].vs = steady ? steady[i] : out[i].v; });
+  smoothTrack(points, gapBefore, DRAWN).forEach((q, i) => { out[i].la = q.la; out[i].lo = q.lo; out[i].vs = steady ? steady[i] : out[i].v; });
 
   // longitudinal acceleration (g) from the change in speed
   for (let i = 0; i < n; i++) {
@@ -198,9 +211,11 @@ export function analyse(points, limits, { pace = false } = {}) {
 
   return {
     pts: out,
+    track,
     speeding,
     events,
     summary: {
+      v: SUMMARY_V,
       start: n ? points[0].t : null,
       end: n ? points[n - 1].t : null,
       durationMs,
