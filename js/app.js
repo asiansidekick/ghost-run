@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { Recorder, finishDrive } from './recorder.js';
-import { analyse, bearing, hav } from './analysis.js';
+import { analyse, bearing, hav, SUMMARY_V } from './analysis.js';
 import { computeLimits, defaultLimits, TH_DEFAULTS } from './limits.js';
 import { speedChart, gChart, xToIndex } from './charts.js';
 import { packDrive, packRoute, unpack, toDrive, shareUrl, shareLink } from './share.js';
@@ -23,7 +23,7 @@ import { checkPerms, askPerms, permState, permsReady, motionAsks, locationHelp, 
 import { ACTIVITIES, ROUTE_MODES, actKey, actOf, activityForMode, speedFor, guessActivity } from './activity.js';
 
 const BANGKOK = [13.7563, 100.5018];
-export const APP_VERSION = '27 Dec 2026, 10:50 PM (v55)';
+export const APP_VERSION = '28 Dec 2026, 7:00 PM (v56)';
 const $ = (s, el = document) => el.querySelector(s);
 const view = $('#view');
 const recorder = new Recorder();
@@ -58,6 +58,23 @@ function routeThumb(pts) {
   const xy = q => [(q.lo * k * sc + ox).toFixed(1), (-q.la * sc + oy).toFixed(1)];
   const [sx, sy] = xy(p[0]);
   return `<svg class="route-thumb" viewBox="0 0 54 54" aria-hidden="true"><path d="M${p.map(q => xy(q).join(' ')).join(' L')}"/><circle cx="${sx}" cy="${sy}" r="2.6"/></svg>`;
+}
+// Recordings summed up by an older version: work their stats out again, so every distance in the list
+// is measured the same way. Only the summary is replaced.
+async function refreshSummaries(drives) {
+  const old = drives.filter(d => d.status === 'done' && d.summary && d.summary.v !== SUMMARY_V && d.points?.length > 1);
+  if (old.length > 3) view.innerHTML = '<p class="loading">Updating distances…</p>';
+  for (const d of old) {
+    await new Promise(r => setTimeout(r)); // let the screen draw between long recordings
+    try {
+      const now = await store.getDrive(d.id); // it may have changed since the list was read
+      if (!now) continue;
+      now.summary = analyse(now.points, actOf(now).limits ? now.limits : undefined).summary;
+      await store.putDrive(now);
+      Object.assign(d, now);
+    } catch (e) { console.warn('Could not update', d.id, e); }
+  }
+  return drives;
 }
 // the last seven days at a glance
 function weekPanel(done) {
@@ -183,7 +200,9 @@ recorder.addEventListener('update', () => {
 
 // ---------- home ----------
 async function homeView() {
-  const drives = (await store.allDrives()).sort((a, b) => b.startedAt - a.startedAt);
+  const at = location.hash;
+  const drives = (await refreshSummaries(await store.allDrives())).sort((a, b) => b.startedAt - a.startedAt);
+  if (location.hash !== at) return; // moved on while distances were updating
   const interrupted = drives.filter(d => d.status === 'recording' && d.id !== recorder.id);
   const done = drives.filter(d => d.status === 'done');
   const routes = drives.filter(d => d.status === 'route');
@@ -743,14 +762,14 @@ async function ownDriveView(id) {
   const save = async () => { drive.summary = analyse(drive.points, drive.limits).summary; await store.putDrive(drive); };
   // Speed limits only matter for drives
   if (!actOf(drive).limits) {
-    if (drive.limits || !drive.summary) { delete drive.limits; await save(); }
+    if (drive.limits || drive.summary?.v !== SUMMARY_V) { delete drive.limits; await save(); }
     renderDrive(drive, { own: true, save });
     return;
   }
   // Show the drive straight away with Thai defaults, and look up posted limits in the background.
   const needsLookup = !drive.limits || drive.limits.status === 'defaults' || drive.limits.status === 'pending';
   if (!drive.limits) { drive.limits = { ...defaultLimits(drive.points), status: 'pending' }; await save(); }
-  else if (!drive.summary) await save();
+  else if (drive.summary?.v !== SUMMARY_V) await save();
   renderDrive(drive, { own: true, save });
   if (needsLookup && !limitLookups.has(id)) {
     limitLookups.add(id);
@@ -906,10 +925,10 @@ function renderDrive(drive, { own, save }) {
   // the 3D view (when on) mirrors the dot and trail
   let m3 = null, m3dot = null, m3trail = null, m3lines = null, m3grade = null;
   // elevation: worked out once from terrain data, kept with your own recordings
-  let prof = drive.elev && drive.elev.v === 1 ? drive.elev.p : null, gradeOn = false, gradeLayer = null, elevCh = null;
+  let prof = drive.elev && drive.elev.v === 2 ? drive.elev.p : null, gradeOn = false, gradeLayer = null, elevCh = null;
   function applyGrade() {
     if (!prof) return;
-    const gl = gradeLines({ ...prof, lls: along(drive.points, A.pts, prof.d) }).map(l => ({ ...l, weight: 5, opacity: 0.95 }));
+    const gl = gradeLines({ ...prof, lls: along(A.track, A.pts, prof.d) }).map(l => ({ ...l, weight: 5, opacity: 0.95 }));
     if (gradeOn) {
       if (!gradeLayer) gradeLayer = L.layerGroup(gl.map(l => L.polyline(l.coords, { color: l.color, weight: 5, opacity: 0.95 })));
       map.removeLayer(speedLayer); gradeLayer.addTo(map);
@@ -1065,10 +1084,10 @@ function renderDrive(drive, { own, save }) {
   $('#ce').addEventListener('pointermove', e => { if (e.buttons || e.pointerType === 'touch') onElev(e); });
   $('#gradeBtn').onclick = () => { gradeOn = !gradeOn; $('#gradeBtn').classList.toggle('on', gradeOn); $('#gradeBtn').setAttribute('aria-pressed', gradeOn); applyGrade(); };
   if (prof) showElev();
-  else profile(drive.points).then(async p => {
+  else profile(A.track).then(async p => {
     if (!p || !document.body.contains($('#ce'))) return;
     prof = p; showElev();
-    if (own) { drive.elev = { v: 1, p }; await store.putDrive(drive); }
+    if (own) { drive.elev = { v: 2, p }; await store.putDrive(drive); }
   }).catch(e => { console.warn('Elevation unavailable', e); if ($('#elevSum')) $('#elevSum').innerHTML = '<span class="muted">Couldn’t get terrain data right now. It’ll try again next time you open this.</span>'; });
   window.addEventListener('resize', onResize);
 
@@ -1160,7 +1179,7 @@ function steadyV(state, act, v, playing) {
   }
   return state.v;
 }
-// Where along the drawn line each distance d falls, measured on the raw fixes it was worked out from.
+// Where along the drawn line each distance d falls, measured along the line it was worked out from.
 function along(raw, pts, d) {
   let i = 0, c = 0, len = hav(raw[0].la, raw[0].lo, raw[1].la, raw[1].lo);
   return d.map(m => {

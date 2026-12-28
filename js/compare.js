@@ -104,7 +104,8 @@ export function compareGroup(ref, candidates, myName) {
     };
   }).filter(e => e.i1 > e.i0 && e.ms > 0);
   entries.sort((a, b) => a.ms - b.ms);
-  return { entries, refStart: cs, refEnd: ce, stretchM: cumDist(ref.points.slice(cs, ce + 1)).pop() };
+  const mine = entries.find(e => e.isRef);
+  return { entries, refStart: cs, refEnd: ce, stretchM: mine ? mine.dist : cumDist(ref.points.slice(cs, ce + 1)).pop() };
 }
 
 // Position of an entry after `elapsed` ms on the shared stretch, interpolated between fixes.
